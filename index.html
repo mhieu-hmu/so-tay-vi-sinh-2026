@@ -226,9 +226,9 @@
           <h1 class="text-sm sm:text-base font-bold truncate">Sổ tay Vi sinh 2026</h1>
           <span class="badge-info text-xs font-semibold px-2 py-0.5 rounded-full shrink-0">GT 2007</span>
         </div>
-        <div id="hdr-prog" class="text-xs text-[var(--muted-foreground)] tabular-nums mt-0.5">0/66 trọng tâm đã thuộc</div>
+        <div class="flex flex-wrap items-center gap-1.5 mt-0.5"><span id="hdr-prog" class="text-xs text-[var(--muted-foreground)] tabular-nums">0/66 trọng tâm đã thuộc</span><span id="sync-status" class="text-xs text-[var(--muted-foreground)]">• Đang kiểm tra Sheet...</span></div>
       </div>
-      <div id="hdr-actions" class="flex items-center gap-2 shrink-0"><button id="btn-theme-toggle" type="button" class="tap-btn px-2.5 py-1 rounded-xl text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">🌙/☀</button>
+      <div id="hdr-actions" class="flex items-center gap-1.5 shrink-0"><button id="btn-sync-sheet" type="button" title="Tải lại dữ liệu từ Google Sheet" class="tap-btn px-2.5 py-1 rounded-xl text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">↻ Sheet</button>
         <div class="w-20 sm:w-28 h-2 rounded-full bg-[var(--secondary)] overflow-hidden">
           <div id="hdr-bar" class="h-full rounded-full transition-all" style="width:0%; background: var(--success);"></div>
         </div>
@@ -298,42 +298,160 @@
         { id: 'Buổi 9', buois: ['Buổi 9'], title: 'Buổi 9 — Ruột, Viêm gan, HIV, HPV', desc: 'Polio, Coxsackie, ECHO, EV71, Rota, Viêm gan A–E, HIV, HPV, Adeno, SARS' }
       ];
 
-      const CARDS = [
-        ...SLIM_DATA.general.map((g, i) => ({
-          type: 'gen',
-          sort: i,
-          id: g.id,
-          buoi: g.buoi,
-          tier: 'chinh_khoa',
-          title: g.title,
-          sub: g.buoi,
-          badge2: 'Đại cương',
-          pages: g.page,
-          in_book: true,
-          hook: g.hook,
-          bullets: g.bullets,
-          trap: g.trap || '',
-          has_trap: !!(g.trap && g.trap.trim()),
-          raw: g
-        })),
-        ...SLIM_DATA.pathogens.map((p, i) => ({
-          type: 'path',
-          sort: 100 + i,
-          id: p.id,
-          buoi: p.buoi,
-          tier: p.tier,
-          title: p.vi,
-          sub: p.sci,
-          badge2: p.loai,
-          pages: p.pages,
-          in_book: p.in_book,
-          hook: p.hook,
-          c1: p.c1, c2: p.c2, c3: p.c3, c4: p.c4,
-          trap: p.trap || '',
-          has_trap: p.has_trap,
-          raw: p
-        }))
-      ];
+      const SHEET_ID = '16BLH9nuJYMl8qwDv2blp3yIQIXxEyl7e0pfl5ZqiYuk';
+      const CACHE_KEY = 'visinh_sheet_cache_v1';
+      let CARDS = [];
+
+      function rebuildCards() {
+        CARDS = [
+          ...SLIM_DATA.general.map((g, i) => ({
+            type: 'gen',
+            sort: i,
+            id: g.id,
+            buoi: g.buoi,
+            tier: 'chinh_khoa',
+            title: g.title,
+            sub: g.buoi,
+            badge2: 'Đại cương',
+            pages: g.page,
+            in_book: true,
+            hook: g.hook,
+            bullets: g.bullets,
+            trap: g.trap || '',
+            has_trap: !!(g.trap && g.trap.trim()),
+            raw: g
+          })),
+          ...SLIM_DATA.pathogens.map((p, i) => ({
+            type: 'path',
+            sort: 100 + i,
+            id: p.id,
+            buoi: p.buoi,
+            tier: p.tier,
+            title: p.vi,
+            sub: p.sci,
+            badge2: p.loai,
+            pages: p.pages,
+            in_book: p.in_book,
+            hook: p.hook,
+            c1: p.c1, c2: p.c2, c3: p.c3, c4: p.c4,
+            trap: p.trap || '',
+            has_trap: p.has_trap,
+            raw: p
+          }))
+        ];
+      }
+
+      // Restore cached Sheet pathogens if available
+      try {
+        const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+        if (cached && Array.isArray(cached.pathogens) && cached.pathogens.length >= 10) {
+          SLIM_DATA.pathogens = cached.pathogens;
+        }
+      } catch (e) {}
+      rebuildCards();
+
+      function parseGvizRows(rawText, kind, baseMap) {
+        const m = rawText.match(/setResponse\(([\s\S]*)\);?\s*$/);
+        if (!m) throw new Error('Invalid gviz response');
+        const obj = JSON.parse(m[1]);
+        const rows = (obj.table && obj.table.rows) || [];
+        const out = [];
+        for (let i = 0; i < rows.length; i++) {
+          const cells = rows[i].c || [];
+          const val = (idx) => (cells[idx] && cells[idx].v != null) ? String(cells[idx].v).trim() : '';
+          const vi = val(1);
+          const sci = val(2);
+          if (!vi || vi === 'Tên tiếng Việt') continue;
+          const buoiOrig = val(3) || 'Buổi 4';
+          const buoiNorm = buoiOrig.includes('Buổi 1') ? 'Buổi 1' : (buoiOrig.includes('Tham khảo') ? 'Buổi 9' : buoiOrig);
+          const nhom = val(4);
+          const loai = val(5);
+          const c1 = val(6);
+          const c2 = val(7);
+          const c3 = val(8);
+          const c4 = val(9);
+          const hook = val(10);
+          const colL = val(11);
+
+          let tier = 'chinh_khoa';
+          if (colL.includes('[Tự đọc]')) tier = 'tu_doc';
+          else if (colL.includes('[Mở rộng]')) tier = 'mo_rong';
+
+          const firstLine = (colL.split('\n')[0] || '');
+          const pm = firstLine.match(/•\s*(.+)$/);
+          const pages = pm ? pm[1].trim() : 'GT 2007';
+          const tm = colL.match(/⚠\s*([\s\S]+)$/);
+          const trap = tm ? tm[1].trim() : '';
+
+          const matched = baseMap[vi.toLowerCase()] || baseMap[kind + '_' + out.length];
+          const pid = matched ? matched.id : `${kind}_sheet_${i}`;
+          out.push({
+            index: out.length,
+            id: pid,
+            kind,
+            tier,
+            buoi: buoiNorm,
+            buoi_orig: buoiOrig,
+            nhom,
+            loai,
+            vi,
+            sci,
+            pages,
+            in_book: !pages.toLowerCase().includes('ngoài gt'),
+            hook,
+            c1, c2, c3, c4,
+            trap,
+            has_trap: !!trap,
+            mcqs: matched ? matched.mcqs : []
+          });
+        }
+        return out;
+      }
+
+      async function syncFromGoogleSheet(manual) {
+        const stEl = document.getElementById('sync-status');
+        if (stEl) stEl.textContent = '• Đang đồng bộ Sheet...';
+        try {
+          const baseMap = {};
+          const vkList = SLIM_DATA.pathogens.filter(x => x.kind === 'vk');
+          const vrList = SLIM_DATA.pathogens.filter(x => x.kind === 'vr');
+          vkList.forEach((p, idx) => { baseMap[p.vi.toLowerCase()] = p; baseMap['vk_' + idx] = p; });
+          vrList.forEach((p, idx) => { baseMap[p.vi.toLowerCase()] = p; baseMap['vr_' + idx] = p; });
+
+          const ts = Date.now();
+          const urlVk = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent('Vi khuẩn')}&t=${ts}`;
+          const urlVr = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent('Virus')}&t=${ts}`;
+
+          const [rVk, rVr] = await Promise.all([
+            fetch(urlVk, { cache: 'no-store' }),
+            fetch(urlVr, { cache: 'no-store' })
+          ]);
+          if (!rVk.ok || !rVr.ok) throw new Error('HTTP error');
+          const [tVk, tVr] = await Promise.all([rVk.text(), rVr.text()]);
+          const parsedVk = parseGvizRows(tVk, 'vk', baseMap);
+          const parsedVr = parseGvizRows(tVr, 'vr', baseMap);
+          if (!parsedVk.length || !parsedVr.length) throw new Error('Empty sheet');
+
+          const combined = [...parsedVk, ...parsedVr].map((item, idx) => ({ ...item, index: idx }));
+          SLIM_DATA.pathogens = combined;
+          try { localStorage.setItem(CACHE_KEY, JSON.stringify({ ts, pathogens: combined })); } catch (e) {}
+          rebuildCards();
+          
+      var tb = document.getElementById('btn-theme-toggle');
+      if (tb) tb.addEventListener('click', function(){
+        var d = document.documentElement.classList.toggle('dark');
+        try { localStorage.setItem('visinh_theme', d ? 'dark' : 'light'); } catch(e) {}
+      });
+
+      updateTopProgress();
+          if (tab === 'study') renderStudy();
+          const d = new Date();
+          const hhmm = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+          if (stEl) stEl.textContent = `• Đồng bộ Sheet ${hhmm}`;
+        } catch (err) {
+          if (stEl) stEl.textContent = manual ? '• Lỗi mạng (dùng bản lưu)' : '• Dùng bản lưu offline';
+        }
+      }
 
       const el = (id) => document.getElementById(id);
       const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
@@ -904,6 +1022,8 @@
 
       document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.nav)));
 
+      const syncBtn = document.getElementById('btn-sync-sheet');
+      if (syncBtn) syncBtn.addEventListener('click', () => syncFromGoogleSheet(true));
       
       var tb = document.getElementById('btn-theme-toggle');
       if (tb) tb.addEventListener('click', function(){
@@ -913,6 +1033,7 @@
 
       updateTopProgress();
       switchTab('study');
+      syncFromGoogleSheet(false);
     })();
   </script>
 </body>
