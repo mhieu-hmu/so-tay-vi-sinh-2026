@@ -121,6 +121,14 @@
     .py-2\.5 { padding-top: 10px; padding-bottom: 10px; }
     .py-3 { padding-top: 12px; padding-bottom: 12px; }
     .space-y-4 > * + * { margin-top: 16px; }
+    .border-l-2 { border-left-width: 2px; border-left-style: solid; }
+    .first\:border-t-0:first-child { border-top-width: 0; }
+    .first\:pt-0:first-child { padding-top: 0; }
+    .ml-4 { margin-left: 16px; }
+    .pl-3 { padding-left: 12px; }
+    .pt-2\.5 { padding-top: 10px; }
+    .text-\[13px\] { font-size: 13px; }
+    .text-\[var\(--primary\)\] { color: var(--primary); }
     .space-y-3 > * + * { margin-top: 12px; }
     .space-y-2\.5 > * + * { margin-top: 10px; }
     .space-y-2 > * + * { margin-top: 8px; }
@@ -537,22 +545,44 @@
         return out;
       }
 
-      function highlightInline(escaped) {
-        let s = escaped;
-        // Bold label before first colon if <= 42 chars
-        const colonIdx = s.indexOf(':');
-        if (colonIdx > 0 && colonIdx <= 42 && !s.slice(0, colonIdx).includes('http')) {
-          s = `<strong class="font-semibold">${s.slice(0, colonIdx + 1)}</strong>${s.slice(colonIdx + 1)}`;
+      function splitSentencesOutsideParens(str) {
+        const out = [];
+        let depth = 0, cur = '';
+        for (let i = 0; i < str.length; i++) {
+          const ch = str[i];
+          if (ch === '(') depth++;
+          else if (ch === ')' && depth > 0) depth--;
+          cur += ch;
+          if (depth === 0 && (ch === '.' || ch === '!') && i + 2 < str.length && str[i + 1] === ' ') {
+            const nextCh = str[i + 2];
+            const prevWord = cur.trim().split(/\s+/).pop() || '';
+            const isAbbr = /^(tr\.|VD\.|vd\.|TS\.|GS\.|PGS\.|ThS\.|[A-Z]\.)$/i.test(prevWord);
+            if (!isAbbr && /[A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝĂĐĨŨƠƯẠ-Ỹ0-9"“'(]/.test(nextCh)) {
+              out.push(cur.trim());
+              cur = '';
+              i++; // skip space
+            }
+          }
         }
-        // Highlight key negative/emphasis words and temperature/time numbers
-        s = s.replace(/\b(KHÔNG|CHỈ|TUYỆT ĐỐI|PHẢI|LƯU Ý)\b/g, '<strong class="font-bold">$1</strong>');
-        return s;
+        if (cur.trim()) out.push(cur.trim());
+        return out;
+      }
+
+      const KW_RE = /(KHÔNG|CHỈ|TRỪ|TUYỆT ĐỐI|PHẢI|LƯU Ý|ĐẶC BIỆT|CHỐNG CHỈ ĐỊNH|ƯU TIÊN|Gram dương|Gram âm|Gram \(\+\)|Gram \(-\)|peptidoglycan|lipid A|nội độc tố|ngoại độc tố|prokaryote|procaryote|eukaryote|eucaryote|ký sinh nội bào bắt buộc|tiệt trùng|khử trùng|diệt khuẩn|kìm khuẩn|Mycoplasma|nha bào|capsid|envelop|plasmid|transposon|bacteriophage|vắc xin|huyết thanh)/g;
+
+      function highlightInline(escaped) {
+        const colonIdx = escaped.indexOf(':');
+        if (colonIdx > 0 && colonIdx <= 52 && !escaped.slice(0, colonIdx).includes('http')) {
+          const head = escaped.slice(0, colonIdx + 1);
+          const tail = escaped.slice(colonIdx + 1).replace(KW_RE, '<strong class="font-bold">$1</strong>');
+          return `<strong class="font-semibold">${head}</strong>${tail}`;
+        }
+        return escaped.replace(KW_RE, '<strong class="font-bold">$1</strong>');
       }
 
       function formatRichText(raw) {
         const txt = String(raw ?? '').trim();
         if (!txt) return '';
-        // Split by newline first, then by semicolon outside parentheses
         const rawLines = txt.split(/\n+/).map(x => x.trim()).filter(Boolean);
         const items = [];
         for (const ln of rawLines) {
@@ -565,7 +595,79 @@
         if (items.length <= 1) {
           return `<div class="leading-relaxed">${highlightInline(esc(items[0] || txt))}</div>`;
         }
-        return `<ul class="space-y-1.5 list-disc pl-4 leading-relaxed">${items.map(it => `<li>${highlightInline(esc(it))}</li>`).join('')}</ul>`;
+        return `<ul class="space-y-2 list-disc pl-4 leading-relaxed">${items.map(it => `<li>${highlightInline(esc(it))}</li>`).join('')}</ul>`;
+      }
+
+      function formatGeneralPlain(raw) {
+        const txt = String(raw ?? '').trim();
+        if (!txt) return '';
+        const lines = txt.split(/\n+/).map(x => x.trim()).filter(Boolean);
+        const items = [];
+        for (const ln of lines) {
+          const cleanLn = ln.replace(/^[•\-–]\s*/, '');
+          const semiParts = splitOutsideParens(cleanLn, ';');
+          for (const sp of semiParts) {
+            if (sp.length > 120) {
+              for (const s of splitSentencesOutsideParens(sp)) items.push(s);
+            } else if (sp) {
+              items.push(sp);
+            }
+          }
+        }
+        if (items.length <= 1) {
+          return `<div class="leading-relaxed">${highlightInline(esc(items[0] || txt))}</div>`;
+        }
+        return `<div class="space-y-2 leading-relaxed">${items.map(it => `<p>${highlightInline(esc(it))}</p>`).join('')}</div>`;
+      }
+
+      function expandLongDetailLine(txt) {
+        // Split inline (1)... (2)... or long semicolon-separated items outside parens
+        const colonIdx = txt.indexOf(':');
+        if (colonIdx > 0 && colonIdx <= 60 && txt.length > 170) {
+          const head = txt.slice(0, colonIdx + 1).trim();
+          const tail = txt.slice(colonIdx + 1).trim();
+          // Check numbered (1) ... (2) ...
+          if (/\(\d+\)\s+/.test(tail)) {
+            const subs = tail.split(/(?=\(\d+\)\s+)/).map(x => x.replace(/;\s*$/, '').trim()).filter(Boolean);
+            if (subs.length >= 2) return { head, subs };
+          }
+          const semiSubs = splitOutsideParens(tail, ';');
+          if (semiSubs.length >= 2) return { head, subs: semiSubs };
+          const sentSubs = splitSentencesOutsideParens(tail);
+          if (sentSubs.length >= 2 && tail.length > 200) return { head, subs: sentSubs };
+        }
+        return { head: txt, subs: [] };
+      }
+
+      function formatGeneralDetail(raw) {
+        const txt = String(raw ?? '').trim();
+        if (!txt) return '';
+        const rawLines = txt.split(/\n+/).filter(x => x.trim());
+        const blocks = [];
+        for (const rawLn of rawLines) {
+          const isSub = /^\s+[-–]\s+|^\s*\d+\.\s+/.test(rawLn) || /^[-–]\s+/.test(rawLn);
+          const clean = rawLn.trim().replace(/^[•\-–]\s*/, '');
+          if (isSub && blocks.length > 0) {
+            const parts = clean.length > 180 ? splitOutsideParens(clean, ';') : [clean];
+            for (const p of parts) if (p) blocks[blocks.length - 1].subs.push(p);
+          } else {
+            const exp = expandLongDetailLine(clean);
+            blocks.push({ head: exp.head, subs: exp.subs });
+          }
+        }
+        return `<div class="space-y-3 leading-relaxed">${blocks.map(b => `
+          <div class="pt-2.5 border-t border-[var(--border)] first:pt-0 first:border-t-0 space-y-1.5">
+            <div class="flex gap-2">
+              <span class="font-bold text-[var(--primary)]">•</span>
+              <div class="flex-1">${highlightInline(esc(b.head))}</div>
+            </div>
+            ${b.subs.length ? `
+              <ul class="ml-4 pl-3 border-l-2 border-[var(--border)] space-y-1.5 text-[13px] sm:text-sm">
+                ${b.subs.map(s => `<li>${highlightInline(esc(s))}</li>`).join('')}
+              </ul>
+            ` : ''}
+          </div>
+        `).join('')}</div>`;
       }
 
       function formatMech(raw) {
@@ -795,23 +897,23 @@
           if (c.type === 'gen') {
             const hideDetail = maskMode && !revealedBlocks['detail'];
             blocksHtml = `
-              <div class="tint-primary border rounded-xl p-3.5 space-y-1.5">
+              <div class="tint-primary border rounded-xl p-4 space-y-2">
                 <div class="text-xs font-bold uppercase tracking-wide">Giải thích bình dân (Cho người mới)</div>
-                <div class="text-sm">${formatRichText(c.plain)}</div>
+                <div class="text-sm">${formatGeneralPlain(c.plain)}</div>
               </div>
 
-              <div data-reveal="detail" class="bg-[var(--background)] border border-[var(--border)] rounded-xl p-3.5 cursor-pointer space-y-2">
+              <div data-reveal="detail" class="bg-[var(--background)] border border-[var(--border)] rounded-xl p-4 cursor-pointer space-y-2.5">
                 <div class="flex items-center justify-between text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
                   <span>Kiến thức chi tiết chuẩn Giáo trình 2007</span>
                   ${hideDetail ? '<span class="badge-info px-2 py-0.5 rounded-full">Chạm để xem</span>' : ''}
                 </div>
-                <div class="text-sm ${hideDetail ? 'masked-blur' : ''}">${formatRichText(c.detail)}</div>
+                <div class="text-sm ${hideDetail ? 'masked-blur' : ''}">${formatGeneralDetail(c.detail)}</div>
               </div>
 
               ${c.tip ? `
-                <div class="tint-ok border rounded-xl p-3.5 space-y-1">
+                <div class="tint-ok border rounded-xl p-4 space-y-2">
                   <div class="text-xs font-bold uppercase tracking-wide">💡 Mẹo nhớ & So sánh nhanh</div>
-                  <div class="text-xs sm:text-sm">${formatRichText(c.tip)}</div>
+                  <div class="text-xs sm:text-sm">${formatGeneralPlain(c.tip)}</div>
                 </div>
               ` : ''}
             `;
@@ -890,8 +992,9 @@
               ${blocksHtml}
 
               ${c.has_trap ? `
-                <div class="tint-warn border rounded-xl p-2.5 text-xs leading-snug">
-                  <span class="font-bold">📌 Lưu ý GT 2007:</span> ${esc(c.trap)}
+                <div class="tint-warn border rounded-xl p-3.5 text-xs sm:text-sm space-y-1.5">
+                  <div class="font-bold">📌 Lưu ý GT 2007:</div>
+                  <div>${formatGeneralPlain(c.trap)}</div>
                 </div>
               ` : ''}
 
