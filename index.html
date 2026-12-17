@@ -106,6 +106,7 @@
     .p-3\.5 { padding: 14px; }
     .p-4 { padding: 16px; }
     .p-5 { padding: 20px; }
+    .px-0\.5 { padding-left: 2px; padding-right: 2px; }
     .px-1 { padding-left: 4px; padding-right: 4px; }
     .px-1\.5 { padding-left: 6px; padding-right: 6px; }
     .px-2 { padding-left: 8px; padding-right: 8px; }
@@ -119,6 +120,7 @@
     .py-2 { padding-top: 8px; padding-bottom: 8px; }
     .py-2\.5 { padding-top: 10px; padding-bottom: 10px; }
     .py-3 { padding-top: 12px; padding-bottom: 12px; }
+    .space-y-4 > * + * { margin-top: 16px; }
     .space-y-3 > * + * { margin-top: 12px; }
     .space-y-2\.5 > * + * { margin-top: 10px; }
     .space-y-2 > * + * { margin-top: 8px; }
@@ -517,6 +519,66 @@
       const el = (id) => document.getElementById(id);
       const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
 
+      function splitOutsideParens(str, sepChar) {
+        const out = [];
+        let cur = '', depth = 0;
+        for (let i = 0; i < str.length; i++) {
+          const ch = str[i];
+          if (ch === '(') depth++;
+          else if (ch === ')' && depth > 0) depth--;
+          if (ch === sepChar && depth === 0) {
+            if (cur.trim()) out.push(cur.trim());
+            cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+        if (cur.trim()) out.push(cur.trim());
+        return out;
+      }
+
+      function highlightInline(escaped) {
+        let s = escaped;
+        // Bold label before first colon if <= 42 chars
+        const colonIdx = s.indexOf(':');
+        if (colonIdx > 0 && colonIdx <= 42 && !s.slice(0, colonIdx).includes('http')) {
+          s = `<strong class="font-semibold">${s.slice(0, colonIdx + 1)}</strong>${s.slice(colonIdx + 1)}`;
+        }
+        // Highlight key negative/emphasis words and temperature/time numbers
+        s = s.replace(/\b(KHÔNG|CHỈ|TUYỆT ĐỐI|PHẢI|LƯU Ý)\b/g, '<strong class="font-bold">$1</strong>');
+        return s;
+      }
+
+      function formatRichText(raw) {
+        const txt = String(raw ?? '').trim();
+        if (!txt) return '';
+        // Split by newline first, then by semicolon outside parentheses
+        const rawLines = txt.split(/\n+/).map(x => x.trim()).filter(Boolean);
+        const items = [];
+        for (const ln of rawLines) {
+          const cleanLn = ln.replace(/^[•\-–]\s*/, '');
+          const parts = splitOutsideParens(cleanLn, ';');
+          for (const p of parts) {
+            if (p) items.push(p);
+          }
+        }
+        if (items.length <= 1) {
+          return `<div class="leading-relaxed">${highlightInline(esc(items[0] || txt))}</div>`;
+        }
+        return `<ul class="space-y-1.5 list-disc pl-4 leading-relaxed">${items.map(it => `<li>${highlightInline(esc(it))}</li>`).join('')}</ul>`;
+      }
+
+      function formatMech(raw) {
+        const txt = String(raw ?? '').trim();
+        if (!txt) return '';
+        const parts = txt.split('→').map(x => x.trim()).filter(Boolean);
+        if (parts.length <= 1) return `<div class="leading-relaxed">${highlightInline(esc(txt))}</div>`;
+        return `<div class="space-y-1.5 leading-relaxed">
+          <div><strong class="font-semibold">Nguyên nhân:</strong> ${esc(parts[0])}</div>
+          <div><strong class="font-semibold">→ Hệ quả:</strong> ${parts.slice(1).map(p => esc(p)).join(' → ')}</div>
+        </div>`;
+      }
+
       let tab = 'study';
       let studyMode = 'home';
       let focusOnly = true;
@@ -733,51 +795,71 @@
           if (c.type === 'gen') {
             const hideDetail = maskMode && !revealedBlocks['detail'];
             blocksHtml = `
-              <div class="tint-primary border rounded-xl p-3 space-y-1">
+              <div class="tint-primary border rounded-xl p-3.5 space-y-1.5">
                 <div class="text-xs font-bold uppercase tracking-wide">Giải thích bình dân (Cho người mới)</div>
-                <div class="text-sm leading-relaxed">${esc(c.plain)}</div>
+                <div class="text-sm">${formatRichText(c.plain)}</div>
               </div>
 
-              <div data-reveal="detail" class="bg-[var(--background)] border border-[var(--border)] rounded-xl p-3 cursor-pointer space-y-1.5">
+              <div data-reveal="detail" class="bg-[var(--background)] border border-[var(--border)] rounded-xl p-3.5 cursor-pointer space-y-2">
                 <div class="flex items-center justify-between text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
                   <span>Kiến thức chi tiết chuẩn Giáo trình 2007</span>
                   ${hideDetail ? '<span class="badge-info px-2 py-0.5 rounded-full">Chạm để xem</span>' : ''}
                 </div>
-                <div class="text-sm leading-relaxed whitespace-pre-line ${hideDetail ? 'masked-blur' : ''}">${esc(c.detail)}</div>
+                <div class="text-sm ${hideDetail ? 'masked-blur' : ''}">${formatRichText(c.detail)}</div>
               </div>
 
               ${c.tip ? `
-                <div class="tint-ok border rounded-xl p-3 space-y-0.5">
+                <div class="tint-ok border rounded-xl p-3.5 space-y-1">
                   <div class="text-xs font-bold uppercase tracking-wide">💡 Mẹo nhớ & So sánh nhanh</div>
-                  <div class="text-xs sm:text-sm leading-relaxed">${esc(c.tip)}</div>
+                  <div class="text-xs sm:text-sm">${formatRichText(c.tip)}</div>
                 </div>
               ` : ''}
             `;
           } else {
-            const parts = [
-              { k: 'c_tx', label: '1. Thuốc điều trị ưu tiên', val: c.c_tx, hi: true },
-              { k: 'c_abx_res', label: c.raw.kind === 'vk' ? '2. Cơ chế đề kháng kháng sinh' : '2. Cơ chế đề kháng thuốc', val: c.c_abx_res, hi: true },
-              { k: 'c_vac', label: '3. Vắc xin & Huyết thanh', val: c.c_vac, hi: true },
-              { k: 'c_trans', label: '4. Đường lây & Dự phòng', val: c.c_trans, hi: true },
-              { k: 'c_ag', label: '5. Kháng nguyên đặc trưng', val: c.c_ag },
-              { k: 'c_dx', label: '6. Chẩn đoán xét nghiệm', val: c.c_dx },
-              { k: 'c_vir', label: '7. Độc lực & Cơ chế gây bệnh', val: c.c_vir },
-              { k: 'c_dis', label: '8. Bệnh cảnh chính', val: c.c_dis },
-              { k: 'c_morph', label: c.raw.kind === 'vk' ? '9. Hình thể & Nuôi cấy' : '9. Cấu trúc & Nuôi cấy', val: c.c_morph },
-              { k: 'c_phys', label: '10. Đề kháng lý hóa & Tiệt trùng', val: c.c_phys }
+            const groups = [
+              {
+                gtitle: 'Nhóm trọng tâm đề thi (Ưu tiên nhớ trước)',
+                items: [
+                  { k: 'c_tx', label: '1. Thuốc điều trị ưu tiên', val: c.c_tx, hi: true },
+                  { k: 'c_abx_res', label: c.raw.kind === 'vk' ? '2. Cơ chế đề kháng kháng sinh' : '2. Cơ chế đề kháng thuốc', val: c.c_abx_res, hi: true },
+                  { k: 'c_vac', label: '3. Vắc xin & Huyết thanh', val: c.c_vac, hi: true },
+                  { k: 'c_trans', label: '4. Đường lây & Dự phòng', val: c.c_trans, hi: true }
+                ]
+              },
+              {
+                gtitle: 'Nhóm chẩn đoán & kháng nguyên',
+                items: [
+                  { k: 'c_ag', label: '5. Kháng nguyên đặc trưng', val: c.c_ag },
+                  { k: 'c_dx', label: '6. Chẩn đoán xét nghiệm', val: c.c_dx }
+                ]
+              },
+              {
+                gtitle: 'Nhóm bệnh học & sinh học',
+                items: [
+                  { k: 'c_vir', label: '7. Độc lực & Cơ chế gây bệnh', val: c.c_vir },
+                  { k: 'c_dis', label: '8. Bệnh cảnh chính', val: c.c_dis },
+                  { k: 'c_morph', label: c.raw.kind === 'vk' ? '9. Hình thể & Nuôi cấy' : '9. Cấu trúc & Nuôi cấy', val: c.c_morph },
+                  { k: 'c_phys', label: '10. Đề kháng lý hóa & Tiệt trùng', val: c.c_phys }
+                ]
+              }
             ];
-            blocksHtml = `<div class="space-y-2">` + parts.map(pt => {
-              const hidden = maskMode && !revealedBlocks[pt.k];
-              return `
-                <div data-reveal="${pt.k}" class="${pt.hi ? 'tint-primary' : 'bg-[var(--background)]'} border border-[var(--border)] rounded-xl p-2.5 cursor-pointer">
-                  <div class="flex items-center justify-between gap-2 text-xs font-bold text-[var(--muted-foreground)]">
-                    <span>${esc(pt.label)}</span>
-                    ${hidden ? '<span class="badge-info px-2 py-0.5 rounded-full">Chạm lật</span>' : ''}
-                  </div>
-                  <div class="text-sm leading-snug mt-1 ${hidden ? 'masked-blur' : ''}">${esc(pt.val)}</div>
-                </div>
-              `;
-            }).join('') + `</div>`;
+            blocksHtml = `<div class="space-y-4">` + groups.map(grp => `
+              <div class="space-y-2.5">
+                <div class="text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)] px-0.5 pt-1">${esc(grp.gtitle)}</div>
+                ${grp.items.map(pt => {
+                  const hidden = maskMode && !revealedBlocks[pt.k];
+                  return `
+                    <div data-reveal="${pt.k}" class="${pt.hi ? 'tint-primary' : 'bg-[var(--background)]'} border border-[var(--border)] rounded-xl p-3 cursor-pointer space-y-1.5">
+                      <div class="flex items-center justify-between gap-2 text-xs font-bold text-[var(--muted-foreground)]">
+                        <span>${esc(pt.label)}</span>
+                        ${hidden ? '<span class="badge-info px-2 py-0.5 rounded-full">Chạm lật</span>' : ''}
+                      </div>
+                      <div class="text-sm ${hidden ? 'masked-blur' : ''}">${formatRichText(pt.val)}</div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `).join('') + `</div>`;
           }
 
           root.innerHTML = `
@@ -799,9 +881,9 @@
               </div>
 
               ${c.type === 'path' && c.mech ? `
-                <div class="tint-ok border rounded-xl p-3">
-                  <div class="text-xs font-bold uppercase tracking-wide mb-0.5">🧠 Cơ chế từ Đại cương (Tại sao?)</div>
-                  <div class="text-sm leading-snug">${esc(c.mech)}</div>
+                <div class="tint-ok border rounded-xl p-3.5 space-y-1.5">
+                  <div class="text-xs font-bold uppercase tracking-wide">🧠 Cơ chế từ Đại cương (Tại sao?)</div>
+                  <div class="text-sm">${formatMech(c.mech)}</div>
                 </div>
               ` : ''}
 
