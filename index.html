@@ -50,6 +50,7 @@
       -webkit-font-smoothing: antialiased;
       -webkit-text-size-adjust: 100%;
     }
+    h1, h2, h3, p { margin: 0; }
     .antialiased { -webkit-font-smoothing: antialiased; }
     button, input, select { font: inherit; color: inherit; }
     button { cursor: pointer; }
@@ -247,20 +248,18 @@
   <div id="app" class="max-w-3xl mx-auto px-3 sm:px-5 pt-3 pb-28 space-y-3 min-w-0">
     <!-- Top Compact Bar -->
     <header id="top-bar" class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl px-3.5 py-2.5 space-y-2">
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-1.5 min-w-0">
-          <h1 class="text-sm sm:text-base font-bold truncate">Sổ tay Vi sinh 2026</h1>
+      <div class="flex flex-wrap items-center justify-between gap-1.5">
+        <div class="flex items-center gap-1.5">
+          <h1 class="text-sm sm:text-base font-bold m-0">Sổ tay Vi sinh 2026</h1>
           <span class="badge-info text-xs font-semibold px-2 py-0.5 rounded-full shrink-0">GT 2007</span>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <span id="hdr-prog" class="text-xs text-[var(--muted-foreground)] tabular-nums">0/88 đã thuộc</span>
-          <div class="w-16 sm:w-24 h-2 rounded-full bg-[var(--secondary)] overflow-hidden">
-            <div id="hdr-bar" class="h-full rounded-full transition-all" style="width:0%; background: var(--success);"></div>
-          </div>
-        </div>
+        <span id="hdr-prog" class="text-xs font-semibold text-[var(--muted-foreground)] tabular-nums">0/88 đã thuộc</span>
+      </div>
+      <div class="w-full h-1.5 rounded-full bg-[var(--secondary)] overflow-hidden">
+        <div id="hdr-bar" class="h-full rounded-full transition-all" style="width:0%; background: var(--success);"></div>
       </div>
       <div id="hdr-actions" class="flex flex-wrap items-center justify-between gap-2">
-        <span id="sync-status" class="text-xs text-[var(--muted-foreground)] truncate">• Đang kiểm tra Sheet...</span>
+        <span id="sync-status" class="text-xs text-[var(--muted-foreground)]">• Đang kiểm tra Sheet...</span>
         <div class="flex items-center gap-1.5 shrink-0">
           <button id="btn-cloud-nav" type="button" title="Đồng bộ tiến độ theo tài khoản Google" class="tap-btn px-2.5 py-1 rounded-xl text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">☁️ Google</button>
           <button id="btn-sync-sheet" type="button" title="Tải lại dữ liệu từ Google Sheet" class="tap-btn px-2.5 py-1 rounded-xl text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">↻ Sheet</button>
