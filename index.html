@@ -242,6 +242,7 @@
   
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div id="toast-box" class="hidden fixed z-50 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border" style="top:14px; left:50%; transform:translateX(-50%); max-width:90vw; box-shadow:0 8px 24px rgba(0,0,0,0.16);"></div>
   <div id="app" class="max-w-3xl mx-auto px-3 sm:px-5 pt-3 pb-28 space-y-3 min-w-0">
     <!-- Top Compact Bar -->
     <header id="top-bar" class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2">
@@ -319,39 +320,87 @@
 
       const saveCloudCfg = () => { try { localStorage.setItem(CLOUD_KEY, JSON.stringify(cloudCfg)); } catch (e) {} };
 
-      async function pushCloudProgress() {
+      let toastTimer = null;
+      function showToast(msg, kind = 'ok') {
+        const tb = document.getElementById('toast-box');
+        if (!tb) return;
+        const cls = kind === 'err' ? 'tint-err' : (kind === 'warn' ? 'tint-warn' : 'tint-ok');
+        tb.className = `fixed z-50 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border ${cls}`;
+        tb.textContent = msg;
+        tb.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => tb.classList.add('hidden'), 3200);
+      }
+
+      function updateCloudBadge(suffix = '') {
+        const btn = document.getElementById('btn-cloud-nav');
+        if (btn) {
+          if (cloudCfg.user) {
+            const shortU = cloudCfg.user.split('@')[0].slice(0, 12);
+            btn.textContent = `☁️ ${shortU}${suffix ? ' ' + suffix : ''}`;
+          } else {
+            btn.textContent = '☁️ Google';
+          }
+        }
+        const cs = document.getElementById('cloud-status-txt');
+        if (cs) cs.textContent = cloudStatus;
+      }
+
+      async function pushCloudProgress(showFeedback = false) {
         if (!cloudCfg.url || !cloudCfg.user) return;
         cloudStatus = 'Đang lưu lên Google...';
+        updateCloudBadge('↻');
         try {
           const res = await fetch(cloudCfg.url, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify({ user: cloudCfg.user, prog, wrongIds })
           });
-          if (res.ok) cloudStatus = `✓ Đã lưu (${cloudCfg.user})`;
-          else cloudStatus = '⚠ Lỗi lưu Google';
+          const txt = await res.text();
+          let ok = res.ok;
+          try { const j = JSON.parse(txt); ok = ok && (j.ok !== false); } catch (e) { if (txt.includes('You need access')) ok = false; }
+          if (ok) {
+            const cnt = Object.keys(prog).length;
+            cloudStatus = `✓ Tự động lưu (${cloudCfg.user} • ${cnt} mục)`;
+            updateCloudBadge('✓');
+            if (showFeedback) showToast(`✓ Đã lưu ${cnt} mục đã thuộc lên Google (${cloudCfg.user})`, 'ok');
+          } else {
+            cloudStatus = '⚠ Lỗi quyền truy cập Apps Script';
+            updateCloudBadge('!');
+            if (showFeedback) showToast('⚠ Lỗi lưu lên Google (kiểm tra quyền Apps Script: Bất kỳ ai)', 'err');
+          }
         } catch (e) {
-          cloudStatus = '⚠ Không gửi được (kiểm tra URL)';
+          cloudStatus = '⚠ Lỗi kết nối mạng';
+          updateCloudBadge('!');
+          if (showFeedback) showToast('⚠ Không kết nối được tới Google', 'err');
         }
-        const cs = document.getElementById('cloud-status-txt');
-        if (cs) cs.textContent = cloudStatus;
       }
 
       function scheduleCloudPush() {
         if (!cloudCfg.url || !cloudCfg.user) return;
         clearTimeout(cloudTimer);
-        cloudTimer = setTimeout(pushCloudProgress, 700);
+        cloudTimer = setTimeout(() => pushCloudProgress(false), 700);
       }
 
+      window.addEventListener('pagehide', () => {
+        if (cloudTimer && cloudCfg.url && cloudCfg.user) {
+          clearTimeout(cloudTimer);
+          cloudTimer = null;
+          pushCloudProgress(false);
+        }
+      });
+
       async function pullCloudProgress(silent = true) {
-        if (!cloudCfg.url || !cloudCfg.user) return false;
-        if (!silent) cloudStatus = 'Đang tải từ Google...';
+        if (!cloudCfg.url || !cloudCfg.user) { updateCloudBadge(''); return false; }
+        cloudStatus = 'Đang đồng bộ từ Google...';
+        updateCloudBadge('↻');
         try {
           const sep = cloudCfg.url.includes('?') ? '&' : '?';
           const res = await fetch(`${cloudCfg.url}${sep}user=${encodeURIComponent(cloudCfg.user)}&t=${Date.now()}`, { cache: 'no-store' });
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const data = await res.json();
           if (data && data.found) {
+            const beforeCnt = Object.keys(prog).length;
             if (data.prog && typeof data.prog === 'object') {
               prog = Object.assign({}, prog, data.prog);
               localStorage.setItem(PROG_KEY, JSON.stringify(prog));
@@ -361,7 +410,9 @@
               wrongIds = Array.from(s);
               localStorage.setItem(WRONG_KEY, JSON.stringify(wrongIds));
             }
-            cloudStatus = `✓ Đã đồng bộ (${cloudCfg.user})`;
+            const afterCnt = Object.keys(prog).length;
+            cloudStatus = `✓ Đã đồng bộ (${cloudCfg.user} • ${afterCnt} mục)`;
+            updateCloudBadge('✓');
             
       var tb = document.getElementById('btn-theme-toggle');
       if (tb) tb.addEventListener('click', function(){
@@ -372,16 +423,17 @@
       updateTopProgress();
             if (tab === 'study') renderStudy();
             if (tab === 'compare') renderCompare();
+            if (!silent) showToast(`✓ Đã đồng bộ (${cloudCfg.user}): ${afterCnt} mục đã thuộc`, 'ok');
+            else if (afterCnt > beforeCnt) showToast(`☁️ Đã tải ${afterCnt} mục đã thuộc từ Google`, 'ok');
           } else {
-            await pushCloudProgress();
+            await pushCloudProgress(!silent);
+            if (!silent) showToast(`✓ Đã tạo hồ sơ Google mới cho ${cloudCfg.user}`, 'ok');
           }
-          const cs = document.getElementById('cloud-status-txt');
-          if (cs) cs.textContent = cloudStatus;
           return true;
         } catch (e) {
           cloudStatus = '⚠ Chưa tải được từ Google';
-          const cs = document.getElementById('cloud-status-txt');
-          if (cs) cs.textContent = cloudStatus;
+          updateCloudBadge('!');
+          if (!silent) showToast('⚠ Chưa tải được từ Google (hãy kiểm tra mạng hoặc quyền Apps Script)', 'err');
           return false;
         }
       }
@@ -1727,13 +1779,14 @@
           cloudCfg.url = DEFAULT_CLOUD_URL;
           saveCloudCfg();
           if (cloudCfg.user) await pullCloudProgress(false);
-          else { cloudStatus = 'Vui lòng nhập Email hoặc Tên'; renderCompare(); }
+          else { cloudStatus = 'Vui lòng nhập Email hoặc Tên'; showToast('⚠ Vui lòng nhập Email hoặc Tên trước khi đồng bộ', 'warn'); renderCompare(); }
         });
         el('btn-cloud-push').addEventListener('click', async () => {
           cloudCfg.user = el('inp-cloud-user').value.trim();
           cloudCfg.url = DEFAULT_CLOUD_URL;
           saveCloudCfg();
-          await pushCloudProgress();
+          if (cloudCfg.user) await pushCloudProgress(true);
+          else { cloudStatus = 'Vui lòng nhập Email hoặc Tên'; showToast('⚠ Vui lòng nhập Email hoặc Tên trước khi lưu', 'warn'); renderCompare(); }
         });
         el('btn-exp').addEventListener('click', () => {
           const blob = new Blob([JSON.stringify({ prog, wrongIds }, null, 2)], { type: 'application/json' });
