@@ -254,6 +254,7 @@
         </div>
       </div>
       <div id="hdr-actions" class="flex items-center gap-1.5 shrink-0">
+        <button id="btn-cloud-nav" type="button" title="Đồng bộ tiến độ theo tài khoản Google" class="tap-btn px-2.5 py-1 rounded-xl text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">☁️ Google</button>
         <button id="btn-sync-sheet" type="button" title="Tải lại dữ liệu từ Google Sheet" class="tap-btn px-2.5 py-1 rounded-xl text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">↻ Sheet</button>
         <div class="w-16 sm:w-24 h-2 rounded-full bg-[var(--secondary)] overflow-hidden">
           <div id="hdr-bar" class="h-full rounded-full transition-all" style="width:0%; background: var(--success);"></div>
@@ -292,16 +293,97 @@
       if (!SLIM_DATA) return;
       const PROG_KEY = 'visinh_slim_prog_v2';
       const WRONG_KEY = 'visinh_slim_wrong_v2';
+      const CLOUD_KEY = 'visinh_cloud_sync_v1';
       const SHEET_ID = '16BLH9nuJYMl8qwDv2blp3yIQIXxEyl7e0pfl5ZqiYuk';
       const CACHE_KEY = 'visinh_sheet_cache_v2';
 
       let prog = {};
       let wrongIds = [];
+      let cloudCfg = { url: '', user: '' };
+      let cloudStatus = '';
+      let cloudTimer = null;
       try { prog = JSON.parse(localStorage.getItem(PROG_KEY) || '{}') || {}; } catch (e) { prog = {}; }
       try { wrongIds = JSON.parse(localStorage.getItem(WRONG_KEY) || '[]') || []; } catch (e) { wrongIds = []; }
+      try { cloudCfg = Object.assign({ url: '', user: '' }, JSON.parse(localStorage.getItem(CLOUD_KEY) || '{}') || {}); } catch (e) {}
+      try {
+        const qp = new URLSearchParams(window.location.search).get('user');
+        if (qp && qp.trim()) {
+          cloudCfg.user = qp.trim();
+          localStorage.setItem(CLOUD_KEY, JSON.stringify(cloudCfg));
+        }
+      } catch (e) {}
 
-      const saveProg = () => { try { localStorage.setItem(PROG_KEY, JSON.stringify(prog)); } catch (e) {} };
-      const saveWrong = () => { try { localStorage.setItem(WRONG_KEY, JSON.stringify(wrongIds)); } catch (e) {} };
+      const saveCloudCfg = () => { try { localStorage.setItem(CLOUD_KEY, JSON.stringify(cloudCfg)); } catch (e) {} };
+
+      async function pushCloudProgress() {
+        if (!cloudCfg.url || !cloudCfg.user) return;
+        cloudStatus = 'Đang lưu lên Google...';
+        try {
+          const res = await fetch(cloudCfg.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ user: cloudCfg.user, prog, wrongIds })
+          });
+          if (res.ok) cloudStatus = `✓ Đã lưu (${cloudCfg.user})`;
+          else cloudStatus = '⚠ Lỗi lưu Google';
+        } catch (e) {
+          cloudStatus = '⚠ Không gửi được (kiểm tra URL)';
+        }
+        const cs = document.getElementById('cloud-status-txt');
+        if (cs) cs.textContent = cloudStatus;
+      }
+
+      function scheduleCloudPush() {
+        if (!cloudCfg.url || !cloudCfg.user) return;
+        clearTimeout(cloudTimer);
+        cloudTimer = setTimeout(pushCloudProgress, 700);
+      }
+
+      async function pullCloudProgress(silent = true) {
+        if (!cloudCfg.url || !cloudCfg.user) return false;
+        if (!silent) cloudStatus = 'Đang tải từ Google...';
+        try {
+          const sep = cloudCfg.url.includes('?') ? '&' : '?';
+          const res = await fetch(`${cloudCfg.url}${sep}user=${encodeURIComponent(cloudCfg.user)}&t=${Date.now()}`, { cache: 'no-store' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          if (data && data.found) {
+            if (data.prog && typeof data.prog === 'object') {
+              prog = Object.assign({}, prog, data.prog);
+              localStorage.setItem(PROG_KEY, JSON.stringify(prog));
+            }
+            if (Array.isArray(data.wrongIds)) {
+              const s = new Set([...(wrongIds || []), ...data.wrongIds]);
+              wrongIds = Array.from(s);
+              localStorage.setItem(WRONG_KEY, JSON.stringify(wrongIds));
+            }
+            cloudStatus = `✓ Đã đồng bộ (${cloudCfg.user})`;
+            
+      var tb = document.getElementById('btn-theme-toggle');
+      if (tb) tb.addEventListener('click', function(){
+        var d = document.documentElement.classList.toggle('dark');
+        try { localStorage.setItem('visinh_theme', d ? 'dark' : 'light'); } catch(e) {}
+      });
+
+      updateTopProgress();
+            if (tab === 'study') renderStudy();
+            if (tab === 'compare') renderCompare();
+          } else {
+            await pushCloudProgress();
+          }
+          const cs = document.getElementById('cloud-status-txt');
+          if (cs) cs.textContent = cloudStatus;
+          return true;
+        } catch (e) {
+          cloudStatus = '⚠ Chưa tải được từ Google';
+          const cs = document.getElementById('cloud-status-txt');
+          if (cs) cs.textContent = cloudStatus;
+          return false;
+        }
+      }
+
+      const saveProg = () => { try { localStorage.setItem(PROG_KEY, JSON.stringify(prog)); } catch (e) {} scheduleCloudPush(); };
+      const saveWrong = () => { try { localStorage.setItem(WRONG_KEY, JSON.stringify(wrongIds)); } catch (e) {} scheduleCloudPush(); };
       const isDone = (id) => prog[id] === 1;
       const toggleDone = (id, val) => {
         if (val) prog[id] = 1; else delete prog[id];
@@ -895,6 +977,15 @@
           const done = isDone(c.id);
           const hasPrev = deckIdx > 0;
           const hasNext = deckIdx < deckIds.length - 1;
+          let nextGroupObj = null, nextGroupCards = [];
+          if (!hasNext && activeGroupId) {
+            const gIdx = BUOI_META.findIndex(g => g.id === activeGroupId);
+            for (let i = gIdx + 1; i < BUOI_META.length; i++) {
+              const g = BUOI_META[i];
+              const gc = CARDS.filter(x => g.buois.includes(x.buoi) && (!focusOnly || x.tier === 'chinh_khoa'));
+              if (gc.length) { nextGroupObj = g; nextGroupCards = gc; break; }
+            }
+          }
 
           let blocksHtml = '';
           if (c.type === 'gen') {
@@ -1007,6 +1098,9 @@
                 <button id="btn-card-done" type="button" class="tap-btn rounded-xl px-2 py-2.5 text-xs sm:text-sm font-semibold border transition ${done ? 'tint-ok' : ''}" style="${done ? '' : 'background: var(--success); color: #ffffff; border-color: transparent;'}">${done ? '✓ Đã thuộc' : 'Thuộc ✓'}</button>
                 <button id="btn-card-next" type="button" ${hasNext ? '' : 'disabled'} class="tap-btn rounded-xl px-2 py-2.5 text-xs sm:text-sm font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40">Tiếp →</button>
               </div>
+              ${!hasNext && nextGroupObj ? `
+                <button id="btn-next-buoi" type="button" class="tap-btn w-full rounded-xl px-3 py-2.5 text-xs sm:text-sm font-semibold" style="background: var(--primary); color: var(--primary-foreground);">🎉 Hết mục này → Sang ${esc(nextGroupObj.title)} →</button>
+              ` : ''}
             </div>
           `;
 
@@ -1025,6 +1119,14 @@
           el('btn-card-next').addEventListener('click', () => {
             if (deckIdx < deckIds.length - 1) { deckIdx++; revealedBlocks = {}; renderStudy(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
           });
+          const nb = el('btn-next-buoi');
+          if (nb && nextGroupObj) {
+            nb.addEventListener('click', () => {
+              activeGroupId = nextGroupObj.id;
+              const firstUnlearned = nextGroupCards.findIndex(x => !isDone(x.id));
+              startDeck(nextGroupCards, firstUnlearned >= 0 ? firstUnlearned : 0);
+            });
+          }
           el('btn-card-done').addEventListener('click', () => {
             const wasDone = isDone(c.id);
             toggleDone(c.id, !wasDone);
@@ -1591,8 +1693,33 @@
             </div>
           </div>
 
+          <div id="cloud-sync-box" class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 space-y-2.5 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <div class="font-bold text-sm">☁️ Lưu tiến độ theo tài khoản Google (Sheet)</div>
+              <span id="cloud-status-txt" class="text-[var(--muted-foreground)]">${esc(cloudStatus || (cloudCfg.url && cloudCfg.user ? 'Đã cấu hình' : 'Chưa kết nối'))}</span>
+            </div>
+            <div class="text-[var(--muted-foreground)] leading-relaxed">Lưu trực tiếp vào tab <strong>Tien_Do_Hoc</strong> trên Google Sheet của bạn (tách riêng theo từng Email/Tên để không bị mất khi đổi máy hoặc share cho người khác).</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input id="inp-cloud-user" type="text" value="${esc(cloudCfg.user)}" placeholder="Email Google hoặc tên (vd: hieu@gmail.com)" class="w-full px-3 py-2 rounded-xl text-xs bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] focus:outline-none" />
+              <input id="inp-cloud-url" type="url" value="${esc(cloudCfg.url)}" placeholder="Dán link Web App Apps Script (https://script.google.com/...)" class="w-full px-3 py-2 rounded-xl text-xs bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] focus:outline-none" />
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button id="btn-cloud-save" type="button" class="tap-btn px-3 py-2 rounded-xl font-semibold" style="background: var(--primary); color: var(--primary-foreground);">Lưu & Đồng bộ ngay</button>
+              <button id="btn-cloud-push" type="button" class="tap-btn px-3 py-2 rounded-xl font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Đẩy tiến độ máy này lên</button>
+            </div>
+            <details class="bg-[var(--background)] border border-[var(--border)] rounded-xl p-2.5 space-y-2">
+              <summary class="cursor-pointer font-semibold">Hướng dẫn bật trong 30 giây (làm 1 lần trên Google Sheet)</summary>
+              <ol class="list-decimal pl-4 space-y-1 text-[var(--muted-foreground)] leading-relaxed pt-1">
+                <li>Mở Google Sheet <strong>Bang_On_Tap_Vi_Sinh_2026-v4</strong> → chọn <strong>Tiện ích mở rộng → Apps Script</strong>.</li>
+                <li>Xóa code cũ, dán đoạn code dưới đây vào rồi bấm Lưu (Ctrl+S).</li>
+                <li>Bấm <strong>Triển khai → Triển khai mới → Loại: Ứng dụng web</strong> → Quyền truy cập: <strong>Bất kỳ ai</strong> → Copy link Web App dán vào ô trên.</li>
+              </ol>
+              <button id="btn-copy-gas" type="button" class="tap-btn px-3 py-1.5 rounded-xl font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">📋 Copy code Apps Script</button>
+            </details>
+          </div>
+
           <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span class="text-[var(--muted-foreground)]">Sao lưu / Khôi phục tiến độ học</span>
+            <span class="text-[var(--muted-foreground)]">Sao lưu / Khôi phục thủ công (JSON)</span>
             <div class="flex gap-2">
               <button id="btn-exp" type="button" class="tap-btn px-3 py-1.5 rounded-xl font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Sao lưu JSON</button>
               <label class="tap-btn inline-flex items-center px-3 py-1.5 rounded-xl font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] cursor-pointer">Khôi phục<input id="inp-imp" type="file" accept="application/json" class="hidden" /></label>
@@ -1603,6 +1730,53 @@
         root.querySelectorAll('[data-cmp-view]').forEach(b => b.addEventListener('click', () => { cmpView = b.dataset.cmpView; renderCompare(); }));
         el('btn-cmp-prev').addEventListener('click', () => { if (cmpIdx > 0) { cmpIdx--; renderCompare(); } });
         el('btn-cmp-next').addEventListener('click', () => { if (cmpIdx < list.length - 1) { cmpIdx++; renderCompare(); } });
+        el('btn-cloud-save').addEventListener('click', async () => {
+          cloudCfg.user = el('inp-cloud-user').value.trim();
+          cloudCfg.url = el('inp-cloud-url').value.trim();
+          saveCloudCfg();
+          if (cloudCfg.user && cloudCfg.url) await pullCloudProgress(false);
+          else { cloudStatus = 'Nhập đủ Email/Tên và Link Web App'; renderCompare(); }
+        });
+        el('btn-cloud-push').addEventListener('click', async () => {
+          cloudCfg.user = el('inp-cloud-user').value.trim();
+          cloudCfg.url = el('inp-cloud-url').value.trim();
+          saveCloudCfg();
+          await pushCloudProgress();
+        });
+        el('btn-copy-gas').addEventListener('click', () => {
+          const gasCode = [
+            'function doGet(e) {',
+            '  var user = (e.parameter.user || "").trim().toLowerCase();',
+            '  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Tien_Do_Hoc");',
+            '  var rows = sh.getDataRange().getValues();',
+            '  for (var i = 1; i < rows.length; i++) {',
+            '    if (String(rows[i][0]).trim().toLowerCase() === user) {',
+            '      return ContentService.createTextOutput(JSON.stringify({found:true, prog: JSON.parse(rows[i][1]||"{}"), wrongIds: JSON.parse(rows[i][2]||"[]")})).setMimeType(ContentService.MimeType.JSON);',
+            '    }',
+            '  }',
+            '  return ContentService.createTextOutput(JSON.stringify({found:false})).setMimeType(ContentService.MimeType.JSON);',
+            '}',
+            'function doPost(e) {',
+            '  var body = JSON.parse(e.postData.contents);',
+            '  var user = (body.user || "").trim().toLowerCase();',
+            '  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Tien_Do_Hoc");',
+            '  var rows = sh.getDataRange().getValues();',
+            '  var now = new Date().toISOString();',
+            '  var pStr = JSON.stringify(body.prog || {});',
+            '  var wStr = JSON.stringify(body.wrongIds || []);',
+            '  for (var i = 1; i < rows.length; i++) {',
+            '    if (String(rows[i][0]).trim().toLowerCase() === user) {',
+            '      sh.getRange(i + 1, 2, 1, 3).setValues([[pStr, wStr, now]]);',
+            '      return ContentService.createTextOutput(JSON.stringify({ok:true})).setMimeType(ContentService.MimeType.JSON);',
+            '    }',
+            '  }',
+            '  sh.appendRow([body.user, pStr, wStr, now]);',
+            '  return ContentService.createTextOutput(JSON.stringify({ok:true})).setMimeType(ContentService.MimeType.JSON);',
+            '}'
+          ].join('\n');
+          if (navigator.clipboard) navigator.clipboard.writeText(gasCode);
+          el('btn-copy-gas').textContent = '✓ Đã copy code Apps Script!';
+        });
         el('btn-exp').addEventListener('click', () => {
           const blob = new Blob([JSON.stringify({ prog, wrongIds }, null, 2)], { type: 'application/json' });
           const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'tien_do_vi_sinh_slim.json'; a.click();
@@ -1645,6 +1819,11 @@
       document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.nav)));
       const syncBtn = document.getElementById('btn-sync-sheet');
       if (syncBtn) syncBtn.addEventListener('click', () => syncFromGoogleSheet(true));
+      const cloudBtn = document.getElementById('btn-cloud-nav');
+      if (cloudBtn) cloudBtn.addEventListener('click', () => {
+        switchTab('compare');
+        setTimeout(() => { const b = document.getElementById('cloud-sync-box'); if (b) b.scrollIntoView({ behavior: 'smooth' }); }, 60);
+      });
 
       
       var tb = document.getElementById('btn-theme-toggle');
@@ -1656,6 +1835,7 @@
       updateTopProgress();
       switchTab('study');
       syncFromGoogleSheet(false);
+      pullCloudProgress(true);
     })();
   </script>
 </body>
