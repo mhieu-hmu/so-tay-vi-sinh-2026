@@ -296,17 +296,19 @@
       const PROG_KEY = 'visinh_slim_prog_v2';
       const WRONG_KEY = 'visinh_slim_wrong_v2';
       const CLOUD_KEY = 'visinh_cloud_sync_v1';
+      const DEFAULT_CLOUD_URL = 'https://script.google.com/macros/s/AKfycbx6xnQd9r9HCd4t_ebpW9m29kGp7JZi-9p5JSx8zu3UlEfKaRp1ubzIcrCY67GXuD3kjQ/exec';
       const SHEET_ID = '16BLH9nuJYMl8qwDv2blp3yIQIXxEyl7e0pfl5ZqiYuk';
       const CACHE_KEY = 'visinh_sheet_cache_v2';
 
       let prog = {};
       let wrongIds = [];
-      let cloudCfg = { url: '', user: '' };
+      let cloudCfg = { url: DEFAULT_CLOUD_URL, user: '' };
       let cloudStatus = '';
       let cloudTimer = null;
       try { prog = JSON.parse(localStorage.getItem(PROG_KEY) || '{}') || {}; } catch (e) { prog = {}; }
       try { wrongIds = JSON.parse(localStorage.getItem(WRONG_KEY) || '[]') || []; } catch (e) { wrongIds = []; }
-      try { cloudCfg = Object.assign({ url: '', user: '' }, JSON.parse(localStorage.getItem(CLOUD_KEY) || '{}') || {}); } catch (e) {}
+      try { cloudCfg = Object.assign({ url: DEFAULT_CLOUD_URL, user: '' }, JSON.parse(localStorage.getItem(CLOUD_KEY) || '{}') || {}); } catch (e) {}
+      if (!cloudCfg.url) cloudCfg.url = DEFAULT_CLOUD_URL;
       try {
         const qp = new URLSearchParams(window.location.search).get('user');
         if (qp && qp.trim()) {
@@ -1697,27 +1699,15 @@
 
           <div id="cloud-sync-box" class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 space-y-2.5 text-xs">
             <div class="flex items-center justify-between gap-2">
-              <div class="font-bold text-sm">☁️ Lưu tiến độ theo tài khoản Google (Sheet)</div>
-              <span id="cloud-status-txt" class="text-[var(--muted-foreground)]">${esc(cloudStatus || (cloudCfg.url && cloudCfg.user ? 'Đã cấu hình' : 'Chưa kết nối'))}</span>
+              <div class="font-bold text-sm">☁️ Lưu tiến độ theo tài khoản Google</div>
+              <span id="cloud-status-txt" class="text-[var(--muted-foreground)]">${esc(cloudStatus || (cloudCfg.user ? `Đang dùng: ${cloudCfg.user}` : 'Chưa nhập tên/email'))}</span>
             </div>
-            <div class="text-[var(--muted-foreground)] leading-relaxed">Lưu trực tiếp vào tab <strong>Tien_Do_Hoc</strong> trên Google Sheet của bạn (tách riêng theo từng Email/Tên để không bị mất khi đổi máy hoặc share cho người khác).</div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input id="inp-cloud-user" type="text" value="${esc(cloudCfg.user)}" placeholder="Email Google hoặc tên (vd: hieu@gmail.com)" class="w-full px-3 py-2 rounded-xl text-xs bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] focus:outline-none" />
-              <input id="inp-cloud-url" type="url" value="${esc(cloudCfg.url)}" placeholder="Dán link Web App Apps Script (https://script.google.com/...)" class="w-full px-3 py-2 rounded-xl text-xs bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] focus:outline-none" />
-            </div>
+            <div class="text-[var(--muted-foreground)] leading-relaxed">Chỉ cần nhập <strong>Email Google</strong> (hoặc tên của bạn) rồi bấm <strong>Lưu & Đồng bộ</strong>. Mọi tiến độ sẽ tự lưu lên mây và tách riêng cho từng người.</div>
+            <input id="inp-cloud-user" type="text" value="${esc(cloudCfg.user)}" placeholder="Nhập Email Google hoặc tên của bạn (vd: hieu@gmail.com)" class="w-full px-3 py-2 rounded-xl text-xs bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] focus:outline-none" />
             <div class="flex flex-wrap gap-2">
               <button id="btn-cloud-save" type="button" class="tap-btn px-3 py-2 rounded-xl font-semibold" style="background: var(--primary); color: var(--primary-foreground);">Lưu & Đồng bộ ngay</button>
               <button id="btn-cloud-push" type="button" class="tap-btn px-3 py-2 rounded-xl font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Đẩy tiến độ máy này lên</button>
             </div>
-            <details class="bg-[var(--background)] border border-[var(--border)] rounded-xl p-2.5 space-y-2">
-              <summary class="cursor-pointer font-semibold">Hướng dẫn bật trong 30 giây (làm 1 lần trên Google Sheet)</summary>
-              <ol class="list-decimal pl-4 space-y-1 text-[var(--muted-foreground)] leading-relaxed pt-1">
-                <li>Mở Google Sheet <strong>Bang_On_Tap_Vi_Sinh_2026-v4</strong> → chọn <strong>Tiện ích mở rộng → Apps Script</strong>.</li>
-                <li>Xóa code cũ, dán đoạn code dưới đây vào rồi bấm Lưu (Ctrl+S).</li>
-                <li>Bấm <strong>Triển khai → Triển khai mới → Loại: Ứng dụng web</strong> → Quyền truy cập: <strong>Bất kỳ ai</strong> → Copy link Web App dán vào ô trên.</li>
-              </ol>
-              <button id="btn-copy-gas" type="button" class="tap-btn px-3 py-1.5 rounded-xl font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">📋 Copy code Apps Script</button>
-            </details>
           </div>
 
           <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1734,50 +1724,16 @@
         el('btn-cmp-next').addEventListener('click', () => { if (cmpIdx < list.length - 1) { cmpIdx++; renderCompare(); } });
         el('btn-cloud-save').addEventListener('click', async () => {
           cloudCfg.user = el('inp-cloud-user').value.trim();
-          cloudCfg.url = el('inp-cloud-url').value.trim();
+          cloudCfg.url = DEFAULT_CLOUD_URL;
           saveCloudCfg();
-          if (cloudCfg.user && cloudCfg.url) await pullCloudProgress(false);
-          else { cloudStatus = 'Nhập đủ Email/Tên và Link Web App'; renderCompare(); }
+          if (cloudCfg.user) await pullCloudProgress(false);
+          else { cloudStatus = 'Vui lòng nhập Email hoặc Tên'; renderCompare(); }
         });
         el('btn-cloud-push').addEventListener('click', async () => {
           cloudCfg.user = el('inp-cloud-user').value.trim();
-          cloudCfg.url = el('inp-cloud-url').value.trim();
+          cloudCfg.url = DEFAULT_CLOUD_URL;
           saveCloudCfg();
           await pushCloudProgress();
-        });
-        el('btn-copy-gas').addEventListener('click', () => {
-          const gasCode = [
-            'function doGet(e) {',
-            '  var user = (e.parameter.user || "").trim().toLowerCase();',
-            '  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Tien_Do_Hoc");',
-            '  var rows = sh.getDataRange().getValues();',
-            '  for (var i = 1; i < rows.length; i++) {',
-            '    if (String(rows[i][0]).trim().toLowerCase() === user) {',
-            '      return ContentService.createTextOutput(JSON.stringify({found:true, prog: JSON.parse(rows[i][1]||"{}"), wrongIds: JSON.parse(rows[i][2]||"[]")})).setMimeType(ContentService.MimeType.JSON);',
-            '    }',
-            '  }',
-            '  return ContentService.createTextOutput(JSON.stringify({found:false})).setMimeType(ContentService.MimeType.JSON);',
-            '}',
-            'function doPost(e) {',
-            '  var body = JSON.parse(e.postData.contents);',
-            '  var user = (body.user || "").trim().toLowerCase();',
-            '  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Tien_Do_Hoc");',
-            '  var rows = sh.getDataRange().getValues();',
-            '  var now = new Date().toISOString();',
-            '  var pStr = JSON.stringify(body.prog || {});',
-            '  var wStr = JSON.stringify(body.wrongIds || []);',
-            '  for (var i = 1; i < rows.length; i++) {',
-            '    if (String(rows[i][0]).trim().toLowerCase() === user) {',
-            '      sh.getRange(i + 1, 2, 1, 3).setValues([[pStr, wStr, now]]);',
-            '      return ContentService.createTextOutput(JSON.stringify({ok:true})).setMimeType(ContentService.MimeType.JSON);',
-            '    }',
-            '  }',
-            '  sh.appendRow([body.user, pStr, wStr, now]);',
-            '  return ContentService.createTextOutput(JSON.stringify({ok:true})).setMimeType(ContentService.MimeType.JSON);',
-            '}'
-          ].join('\n');
-          if (navigator.clipboard) navigator.clipboard.writeText(gasCode);
-          el('btn-copy-gas').textContent = '✓ Đã copy code Apps Script!';
         });
         el('btn-exp').addEventListener('click', () => {
           const blob = new Blob([JSON.stringify({ prog, wrongIds }, null, 2)], { type: 'application/json' });
