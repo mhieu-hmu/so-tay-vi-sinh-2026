@@ -690,6 +690,7 @@
 
       // Quiz State (4 sections: sci | k123 | eoc | ai)
       let quizSection = 'ai';
+      let sciFilter = 'focus'; // 'focus' | 'all' | 'rand20'
       let qFilter = 'rand20';
       let qBuoi = 'Buổi 1';
       let qList = [];
@@ -716,6 +717,7 @@
 
       // Compare State
       let cmpIdx = 0;
+      let cmpView = 'by_axis'; // 'by_axis' | 'by_row'
 
       function updateTopProgress() {
         const pool = focusOnly ? CARDS.filter(c => c.tier === 'chinh_khoa') : CARDS;
@@ -1045,9 +1047,12 @@
       }
 
       function buildSciQuestions() {
-        const valid = SLIM_DATA.pathogens.filter(p => p.id !== 'vr78');
-        return shuffle(valid).slice(0, 20).map(p => {
-          const others = shuffle(valid.filter(x => x.id !== p.id)).slice(0, 3);
+        const allValid = SLIM_DATA.pathogens.filter(p => p.id !== 'vr78' && p.sci);
+        let pool = sciFilter === 'focus' ? allValid.filter(p => p.tier === 'chinh_khoa') : allValid;
+        pool = shuffle(pool);
+        if (sciFilter === 'rand20') pool = pool.slice(0, 20);
+        return pool.map(p => {
+          const others = shuffle(allValid.filter(x => x.id !== p.id)).slice(0, 3);
           const vi2sci = Math.random() < 0.5;
           return {
             id: 'sci_' + p.id,
@@ -1400,6 +1405,21 @@
         if (quizSection === 'k123') { renderK123Into(stage); return; }
         if (quizSection === 'eoc') { renderEocInto(stage); return; }
 
+        const validSci = SLIM_DATA.pathogens.filter(p => p.id !== 'vr78' && p.sci);
+        const focusSciCount = validSci.filter(p => p.tier === 'chinh_khoa').length;
+        const sciSubHtml = quizSection === 'sci' ? `
+          <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3 space-y-2">
+            <div class="text-xs font-bold">Luyện tên khoa học (${validSci.length} tác nhân)</div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${[
+                { id: 'focus', label: `⭐ Trọng tâm (${focusSciCount} câu)` },
+                { id: 'all', label: `📚 Tất cả (${validSci.length} câu)` },
+                { id: 'rand20', label: '🎲 Ngẫu nhiên 20' }
+              ].map(p => `<button data-scimode="${p.id}" type="button" class="tap-btn px-3 py-1.5 rounded-full text-xs font-semibold border transition ${sciFilter === p.id ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">${p.label}</button>`).join('')}
+            </div>
+          </div>
+        ` : '';
+
         const buois = ['Buổi 1', 'Buổi 2', 'Buổi 3', 'Buổi 4', 'Buổi 5', 'Buổi 6', 'Buổi 7', 'Buổi 8', 'Buổi 9'];
         const aiSubHtml = quizSection === 'ai' ? `
           <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3 space-y-2">
@@ -1472,8 +1492,9 @@
           `;
         }
 
-        stage.innerHTML = `${aiSubHtml}${cardHtml}`;
+        stage.innerHTML = `${sciSubHtml}${aiSubHtml}${cardHtml}`;
 
+        stage.querySelectorAll('[data-scimode]').forEach(b => b.addEventListener('click', () => { sciFilter = b.dataset.scimode; prepareQuiz(); renderQuiz(); }));
         stage.querySelectorAll('[data-qmode]').forEach(b => b.addEventListener('click', () => { qFilter = b.dataset.qmode; prepareQuiz(); renderQuiz(); }));
         const sb = el('sel-qbuoi');
         if (sb) sb.addEventListener('change', (e) => { qBuoi = e.target.value; prepareQuiz(); renderQuiz(); });
@@ -1511,41 +1532,58 @@
         const root = el('view-compare');
         const list = SLIM_DATA.comparisons || [];
         const cmp = list[cmpIdx] || list[0];
+        const axes = cmp.headers.slice(1);
+
+        const bodyHtml = cmpView === 'by_axis' ? `
+          <div class="space-y-3">
+            ${axes.map((ax, ai) => `
+              <div class="bg-[var(--background)] border border-[var(--border)] rounded-xl p-3.5 space-y-2.5">
+                <div class="text-xs font-bold uppercase tracking-wide text-[var(--primary)]">${ai + 1}. ${esc(ax)}</div>
+                <div class="space-y-2.5">
+                  ${cmp.rows.map(row => `
+                    <div class="pt-2 border-t border-[var(--border)] first:pt-0 first:border-t-0 space-y-1">
+                      <div class="text-xs sm:text-sm font-bold">${esc(row[0])}</div>
+                      <div class="text-xs sm:text-sm leading-relaxed text-[var(--foreground)]">${highlightInline(esc(row[ai + 1] || '—'))}</div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : `
+          <div class="space-y-3">
+            ${cmp.rows.map(row => `
+              <div class="bg-[var(--background)] border border-[var(--border)] rounded-xl p-3.5 space-y-2.5">
+                <div class="text-sm sm:text-base font-bold text-[var(--primary)]">${esc(row[0])}</div>
+                <div class="space-y-2">
+                  ${row.slice(1).map((cell, i) => `
+                    <div class="pt-2 border-t border-[var(--border)] first:pt-0 first:border-t-0 space-y-0.5">
+                      <div class="text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">${i + 1}. ${esc(cmp.headers[i + 1])}</div>
+                      <div class="text-xs sm:text-sm leading-relaxed">${highlightInline(esc(cell || '—'))}</div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+
         root.innerHTML = `
           <div class="flex flex-wrap items-center gap-1.5">
             ${list.map((c, idx) => `
               <button type="button" data-cmp="${idx}" class="tap-btn px-3 py-1.5 rounded-full text-xs font-semibold border transition ${idx === cmpIdx ? 'tint-primary' : 'bg-[var(--card)] border-[var(--card-border)]'}">${esc(c.title.split('(')[0].trim())}</button>
             `).join('')}
           </div>
-          <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 space-y-3">
-            <h2 class="text-sm sm:text-base font-bold">${esc(cmp.title)}</h2>
-            <div class="tint-warn border rounded-xl p-2.5 text-xs leading-snug">${esc(cmp.note)}</div>
-            <div class="space-y-2 sm:hidden">
-              ${cmp.rows.map(row => `
-                <div class="bg-[var(--background)] border border-[var(--border)] rounded-xl p-2.5 space-y-1">
-                  <div class="text-sm font-bold">${esc(row[0])}</div>
-                  ${row.slice(1).map((cell, i) => `
-                    <div class="text-xs leading-snug"><span class="font-semibold text-[var(--muted-foreground)]">${esc(cmp.headers[i + 1])}:</span> ${esc(cell)}</div>
-                  `).join('')}
-                </div>
-              `).join('')}
+          <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-4 space-y-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-sm sm:text-base font-bold">${esc(cmp.title)}</h2>
+              <div class="flex items-center gap-1">
+                <button type="button" data-cmp-view="by_axis" class="tap-btn px-2.5 py-1 rounded-full text-xs font-semibold border transition ${cmpView === 'by_axis' ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">📋 Theo tiêu chí</button>
+                <button type="button" data-cmp-view="by_row" class="tap-btn px-2.5 py-1 rounded-full text-xs font-semibold border transition ${cmpView === 'by_row' ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">🦠 Theo con</button>
+              </div>
             </div>
-            <div class="hidden sm:block overflow-x-auto">
-              <table class="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr class="border-b border-[var(--border)] bg-[var(--secondary)]">
-                    ${cmp.headers.map(h => `<th class="p-2 font-semibold">${esc(h)}</th>`).join('')}
-                  </tr>
-                </thead>
-                <tbody>
-                  ${cmp.rows.map(row => `
-                    <tr class="border-b border-[var(--border)]">
-                      ${row.map((cell, ci) => `<td class="p-2 align-top ${ci === 0 ? 'font-semibold whitespace-nowrap' : ''}">${esc(cell)}</td>`).join('')}
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
-            </div>
+            <div class="tint-warn border rounded-xl p-3 text-xs sm:text-sm leading-relaxed">${highlightInline(esc(cmp.note))}</div>
+            ${bodyHtml}
             <div class="grid grid-cols-2 gap-2 pt-1">
               <button id="btn-cmp-prev" type="button" ${cmpIdx > 0 ? '' : 'disabled'} class="tap-btn rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40">← Bảng trước</button>
               <button id="btn-cmp-next" type="button" ${cmpIdx < list.length - 1 ? '' : 'disabled'} class="tap-btn rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40">Bảng tiếp →</button>
@@ -1561,6 +1599,7 @@
           </div>
         `;
         root.querySelectorAll('[data-cmp]').forEach(b => b.addEventListener('click', () => { cmpIdx = Number(b.dataset.cmp); renderCompare(); }));
+        root.querySelectorAll('[data-cmp-view]').forEach(b => b.addEventListener('click', () => { cmpView = b.dataset.cmpView; renderCompare(); }));
         el('btn-cmp-prev').addEventListener('click', () => { if (cmpIdx > 0) { cmpIdx--; renderCompare(); } });
         el('btn-cmp-next').addEventListener('click', () => { if (cmpIdx < list.length - 1) { cmpIdx++; renderCompare(); } });
         el('btn-exp').addEventListener('click', () => {
