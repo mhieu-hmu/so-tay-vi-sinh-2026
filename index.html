@@ -875,7 +875,10 @@
           const isSub = isSubBulletLine(rawLn, rawLines, i);
           const clean = rawLn.trim().replace(/^[•\-–]\s*/, '');
           if (isSub && blocks.length > 0) {
-            if (clean) blocks[blocks.length - 1].subs.push(clean);
+            const subParts = splitOutsideParens(clean, ';');
+            for (const sp of subParts) {
+              if (sp) blocks[blocks.length - 1].subs.push(sp);
+            }
           } else {
             const parts = splitOutsideParens(clean, ';');
             for (const p of parts) {
@@ -948,11 +951,16 @@
           const isSub = /^\s+[-–]\s+|^\s*\d+\.\s+/.test(rawLn) || /^[-–]\s+/.test(rawLn);
           const clean = rawLn.trim().replace(/^[•\-–]\s*/, '');
           if (isSub && blocks.length > 0) {
-            const parts = clean.length > 180 ? splitOutsideParens(clean, ';') : [clean];
+            const parts = splitOutsideParens(clean, ';');
             for (const p of parts) if (p) blocks[blocks.length - 1].subs.push(p);
           } else {
             const exp = expandLongDetailLine(clean);
-            blocks.push({ head: exp.head, subs: exp.subs });
+            if (exp.subs.length > 0) {
+              blocks.push({ head: exp.head, subs: exp.subs });
+            } else {
+              const parts = splitOutsideParens(clean, ';');
+              for (const p of parts) if (p) blocks.push({ head: p, subs: [] });
+            }
           }
         }
         return `<div class="space-y-3 leading-relaxed">${blocks.map(b => `
@@ -1957,18 +1965,24 @@
           return `<span class="badge-warn inline-block px-2 py-0.5 rounded-full font-bold text-xs whitespace-nowrap">${esc(lines[0])}</span>${lines[1] ? `<div class="text-[11px] text-[var(--muted-foreground)] mt-0.5">${esc(lines[1])}</div>` : ''}`;
         }
         const lines = txt.split(/\n+/).filter(x => x.trim());
-        const hasSub = lines.some((ln, idx) => isSubBulletLine(ln, lines, idx));
-        if (!hasSub) {
-          return lines.map(ln => `<div class="leading-snug">${highlightInline(esc(ln.trim()))}</div>`).join('');
-        }
-        return `<div class="space-y-0.5">${lines.map((ln, idx) => {
+        const outHtml = [];
+        for (let idx = 0; idx < lines.length; idx++) {
+          const ln = lines[idx];
           const isSub = isSubBulletLine(ln, lines, idx);
-          const clean = ln.trim().replace(/^[•\-–]\s*/, '');
           if (isSub) {
-            return `<div class="pl-3 border-l-2 border-[var(--border)] leading-snug text-[11px] mt-0.5">${highlightInline(esc(clean))}</div>`;
+            const clean = ln.trim().replace(/^[•\-–]\s*/, '');
+            const parts = splitOutsideParens(clean, ';');
+            for (const p of parts) {
+              if (p) outHtml.push(`<div class="pl-3 border-l-2 border-[var(--border)] leading-snug text-[11px] mt-0.5">${highlightInline(esc(p))}</div>`);
+            }
+          } else {
+            const parts = splitOutsideParens(ln.trim(), ';');
+            for (const p of parts) {
+              if (p) outHtml.push(`<div class="leading-snug">${highlightInline(esc(p))}</div>`);
+            }
           }
-          return `<div class="leading-snug">${highlightInline(esc(ln.trim()))}</div>`;
-        }).join('')}</div>`;
+        }
+        return `<div class="space-y-0.5">${outHtml.join('')}</div>`;
       }
 
       // TAB 4: SO SÁNH
