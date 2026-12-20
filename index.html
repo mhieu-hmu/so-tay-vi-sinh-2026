@@ -1002,51 +1002,168 @@
       let maskMode = false;
       let revealedBlocks = {};
 
-      // Quiz State (4 sections: sci | k123 | eoc | ai)
+      const QUIZ_STATE_KEY = 'visinh_quiz_state_v1';
+
+      // Quiz State (5 sections: sci | k123 | eoc | rhm | ai)
       let quizSection = 'ai';
+
+      // SCI State (persisted independently)
       let sciFilter = 'focus'; // 'focus' | 'all' | 'rand20'
       let sciBuoi = 'all'; // 'all' | 'Buổi 1' | ...
+      let sciShuffle = true;
+      let sciList = [];
+      let sciIdx = 0;
+      let sciAnswers = {}; // { [id]: pickedChoice }
+      let sciDone = false;
+
+      // AI State (persisted independently)
       let qFilter = 'exam30'; // 'exam30' | 'buoi' | 'wrong'
       let qType = 'all'; // 'all' | 'ds' | 'mcq'
       let qScope = 'all_req'; // 'all_req' (Lịch giảng + Tự đọc) | 'lich_giang' (chỉ Lịch giảng)
+      let qShuffle = true;
       let qBuoi = 'Buổi 1';
       let qList = [];
       let qIdx = 0;
-      let qPicked = null;
-      let qDsPicks = [null, null, null, null];
-      let qDsGraded = false;
-      let qScore = 0;
+      let qAnswers = {}; // { [id]: pickedChoice | { dsPicks, dsGraded } }
       let qDone = false;
 
       // K123 State
       let k123Filter = 'all'; // 'all' | 'Dung_Sai' | 'MCQ' | 'Goi_Nho'
+      let k123Shuffle = false;
+      let k123Order = []; // array of ids
       let k123Idx = 0;
-      let k123Picked = null;
-      let k123Score = 0;
-      let k123Answered = 0;
+      let k123Answers = {}; // { [id]: picked }
 
       // EOC State
       let eocTopicIdx = 0; // 0..24, or -1 for random 20
       let eocPart = 'mcq'; // 'mcq' | 'tf' | 'short'
+      let eocShuffle = false;
+      let eocOrder = []; // array of _keys for active topic/part
       let eocQIdx = 0;
-      let eocPicked = null;
-      let eocRandList = [];
-      let eocScore = 0;
-      let eocAnswered = 0;
+      let eocRandKeys = []; // array of { key, kind, topicIdx, origIdx }
+      let eocAnswers = {}; // { [_key]: picked }
 
       // RHM State
       let rhmFilter = 'all'; // 'all' | 'ds' | 'mcq'
+      let rhmShuffle = false;
+      let rhmOrder = []; // array of ids
       let rhmIdx = 0;
-      let rhmPicked = null;
-      let rhmDsPicks = [];
-      let rhmDsGraded = false;
-      let rhmScore = 0;
-      let rhmAnswered = 0;
+      let rhmAnswers = {}; // { [id]: { picked, dsPicks, dsGraded } }
 
       // Compare State
       let cmpIdx = 0;
       let cmpView = 'table'; // 'table' | 'by_row'
       let cmpHideExtra = false;
+
+      let _swipeCleanup = null;
+      function attachSwipeNav(container, onPrev, onNext) {
+        if (!container) return;
+        let sx = 0, sy = 0, tracking = false;
+        container.addEventListener('touchstart', (e) => {
+          if (!e.touches || e.touches.length !== 1) return;
+          const tg = e.target;
+          if (tg && tg.closest && tg.closest('select, input, textarea, .cmp-scroll')) return;
+          sx = e.touches[0].clientX;
+          sy = e.touches[0].clientY;
+          tracking = true;
+        }, { passive: true });
+        container.addEventListener('touchend', (e) => {
+          if (!tracking || !e.changedTouches || !e.changedTouches.length) return;
+          tracking = false;
+          const dx = e.changedTouches[0].clientX - sx;
+          const dy = e.changedTouches[0].clientY - sy;
+          if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+            if (dx < 0 && onNext) onNext();
+            else if (dx > 0 && onPrev) onPrev();
+          }
+        }, { passive: true });
+      }
+
+      function saveQuizState() {
+        try {
+          const payload = {
+            tab,
+            quizSection,
+            sci: {
+              filter: sciFilter, buoi: sciBuoi, shuffle: sciShuffle, idx: sciIdx, done: sciDone,
+              answers: sciAnswers,
+              list: sciList.map(it => ({ id: it.id, q: it.q, a: it.a, d: it.d, choices: it.choices, buoi: it.buoi, subject: it.subject, exp: it.exp }))
+            },
+            ai: {
+              filter: qFilter, type: qType, scope: qScope, buoi: qBuoi, shuffle: qShuffle, idx: qIdx, done: qDone,
+              answers: qAnswers,
+              list: qList.map(it => it.type === 'ds' ? { id: it.id } : { id: it.id, choices: it.choices })
+            },
+            k123: { filter: k123Filter, shuffle: k123Shuffle, order: k123Order, idx: k123Idx, answers: k123Answers },
+            eoc: { topicIdx: eocTopicIdx, part: eocPart, shuffle: eocShuffle, order: eocOrder, idx: eocQIdx, randKeys: eocRandKeys, answers: eocAnswers },
+            rhm: { filter: rhmFilter, shuffle: rhmShuffle, order: rhmOrder, idx: rhmIdx, answers: rhmAnswers }
+          };
+          localStorage.setItem(QUIZ_STATE_KEY, JSON.stringify(payload));
+        } catch (e) {}
+      }
+
+      function loadQuizState() {
+        try {
+          const raw = JSON.parse(localStorage.getItem(QUIZ_STATE_KEY) || 'null');
+          if (!raw) return null;
+          if (raw.quizSection && ['sci','k123','eoc','rhm','ai'].includes(raw.quizSection)) quizSection = raw.quizSection;
+          if (raw.sci) {
+            if (raw.sci.filter) sciFilter = raw.sci.filter;
+            if (raw.sci.buoi) sciBuoi = raw.sci.buoi;
+            if (typeof raw.sci.shuffle === 'boolean') sciShuffle = raw.sci.shuffle;
+            if (typeof raw.sci.idx === 'number') sciIdx = raw.sci.idx;
+            if (typeof raw.sci.done === 'boolean') sciDone = raw.sci.done;
+            if (raw.sci.answers && typeof raw.sci.answers === 'object') sciAnswers = raw.sci.answers;
+            if (Array.isArray(raw.sci.list) && raw.sci.list.length) sciList = raw.sci.list;
+          }
+          if (raw.ai) {
+            if (raw.ai.filter) qFilter = raw.ai.filter;
+            if (raw.ai.type) qType = raw.ai.type;
+            if (raw.ai.scope) qScope = raw.ai.scope;
+            if (raw.ai.buoi) qBuoi = raw.ai.buoi;
+            if (typeof raw.ai.shuffle === 'boolean') qShuffle = raw.ai.shuffle;
+            if (typeof raw.ai.idx === 'number') qIdx = raw.ai.idx;
+            if (typeof raw.ai.done === 'boolean') qDone = raw.ai.done;
+            if (raw.ai.answers && typeof raw.ai.answers === 'object') qAnswers = raw.ai.answers;
+            if (Array.isArray(raw.ai.list) && raw.ai.list.length) {
+              const byId = {};
+              (SLIM_DATA.mcqs || []).forEach(m => { byId[m.id] = m; });
+              const rebuilt = [];
+              for (const ent of raw.ai.list) {
+                const src = byId[ent.id];
+                if (!src) continue;
+                if (src.type === 'ds') rebuilt.push({ ...src });
+                else rebuilt.push({ ...src, choices: (Array.isArray(ent.choices) && ent.choices.length === 4) ? ent.choices : shuffle([src.a, ...src.d]) });
+              }
+              qList = rebuilt;
+            }
+          }
+          if (raw.k123) {
+            if (raw.k123.filter) k123Filter = raw.k123.filter;
+            if (typeof raw.k123.shuffle === 'boolean') k123Shuffle = raw.k123.shuffle;
+            if (Array.isArray(raw.k123.order)) k123Order = raw.k123.order;
+            if (typeof raw.k123.idx === 'number') k123Idx = raw.k123.idx;
+            if (raw.k123.answers && typeof raw.k123.answers === 'object') k123Answers = raw.k123.answers;
+          }
+          if (raw.eoc) {
+            if (typeof raw.eoc.topicIdx === 'number') eocTopicIdx = raw.eoc.topicIdx;
+            if (raw.eoc.part) eocPart = raw.eoc.part;
+            if (typeof raw.eoc.shuffle === 'boolean') eocShuffle = raw.eoc.shuffle;
+            if (Array.isArray(raw.eoc.order)) eocOrder = raw.eoc.order;
+            if (typeof raw.eoc.idx === 'number') eocQIdx = raw.eoc.idx;
+            if (Array.isArray(raw.eoc.randKeys)) eocRandKeys = raw.eoc.randKeys;
+            if (raw.eoc.answers && typeof raw.eoc.answers === 'object') eocAnswers = raw.eoc.answers;
+          }
+          if (raw.rhm) {
+            if (raw.rhm.filter) rhmFilter = raw.rhm.filter;
+            if (typeof raw.rhm.shuffle === 'boolean') rhmShuffle = raw.rhm.shuffle;
+            if (Array.isArray(raw.rhm.order)) rhmOrder = raw.rhm.order;
+            if (typeof raw.rhm.idx === 'number') rhmIdx = raw.rhm.idx;
+            if (raw.rhm.answers && typeof raw.rhm.answers === 'object') rhmAnswers = raw.rhm.answers;
+          }
+          return raw.tab && ['study','quiz','compare'].includes(raw.tab) ? raw.tab : null;
+        } catch (e) { return null; }
+      }
 
       const isRequired = (item) => item && item.tier !== 'mo_rong';
 
@@ -1470,19 +1587,22 @@
         const allValid = SLIM_DATA.pathogens.filter(p => p.id !== 'vr78' && p.sci);
         let pool = sciFilter === 'focus' ? allValid.filter(p => p.tier !== 'mo_rong') : allValid;
         if (sciBuoi !== 'all') pool = pool.filter(p => p.buoi === sciBuoi);
-        pool = shuffle(pool);
+        pool = sciShuffle ? shuffle(pool) : pool.slice();
         if (sciFilter === 'rand20') pool = pool.slice(0, 20);
-        return pool.map(p => {
+        return pool.map((p, idx) => {
           const others = shuffle(allValid.filter(x => x.id !== p.id)).slice(0, 3);
-          const vi2sci = Math.random() < 0.5;
+          const vi2sci = sciShuffle ? (Math.random() < 0.5) : (idx % 2 === 0);
+          const a = vi2sci ? p.sci : p.vi;
+          const d = others.map(o => vi2sci ? o.sci : o.vi);
           return {
             id: 'sci_' + p.id,
             buoi: p.buoi,
             subject: p.nhom,
             is_trap: false,
             q: vi2sci ? `Tên khoa học của "${p.vi}" là gì?` : `"${p.sci}" là tác nhân nào?`,
-            a: vi2sci ? p.sci : p.vi,
-            d: others.map(o => vi2sci ? o.sci : o.vi),
+            a,
+            d,
+            choices: shuffle([a, ...d]),
             exp: `${p.vi} — ${p.sci} (${p.pages})`
           };
         });
@@ -1496,48 +1616,83 @@
         return base;
       }
 
-      function prepareQuiz() {
-        qIdx = 0; qPicked = null; qDsPicks = [null, null, null, null]; qDsGraded = false; qScore = 0; qDone = false;
-        let pool = [];
-        if (quizSection === 'sci') {
-          qList = buildSciQuestions();
+      function prepareSciQuiz() {
+        sciIdx = 0; sciAnswers = {}; sciDone = false;
+        sciList = buildSciQuestions();
+        saveQuizState();
+      }
+
+      function prepareAiQuiz() {
+        qIdx = 0; qAnswers = {}; qDone = false;
+        const base = getFilteredAiPool();
+        let rawList = [];
+        if (qFilter === 'buoi') {
+          const byB = base.filter(m => m.buoi === qBuoi);
+          const dsRaw = byB.filter(m => m.type === 'ds');
+          const mcqRaw = byB.filter(m => m.type !== 'ds');
+          rawList = qShuffle ? [...shuffle(dsRaw), ...shuffle(mcqRaw)] : [...dsRaw, ...mcqRaw];
+        } else if (qFilter === 'wrong') {
+          const wBase = (SLIM_DATA.mcqs || []).filter(m => wrongIds.includes(m.id));
+          rawList = qShuffle ? shuffle(wBase) : wBase.slice();
         } else {
-          const base = getFilteredAiPool();
-          if (qFilter === 'buoi') {
-            const byB = base.filter(m => m.buoi === qBuoi);
-            const dsList = shuffle(byB.filter(m => m.type === 'ds'));
-            const mcqList = shuffle(byB.filter(m => m.type !== 'ds'));
-            qList = [...dsList, ...mcqList];
-          } else if (qFilter === 'wrong') {
-            const wBase = (SLIM_DATA.mcqs || []).filter(m => wrongIds.includes(m.id));
-            qList = shuffle(wBase);
+          const dsRaw = base.filter(m => m.type === 'ds');
+          const mcqRaw = base.filter(m => m.type !== 'ds');
+          if (qType === 'all') {
+            const dsPick = (qShuffle ? shuffle(dsRaw) : dsRaw).slice(0, 6);
+            const mcqPick = (qShuffle ? shuffle(mcqRaw) : mcqRaw).slice(0, 24);
+            rawList = [...dsPick, ...mcqPick];
+          } else if (qType === 'ds') {
+            rawList = (qShuffle ? shuffle(base) : base).slice(0, 10);
           } else {
-            // exam30: bám sát đề thi thật (6 cụm Đ/S đầu đề + 24 MCQ)
-            if (qType === 'all') {
-              const dsPick = shuffle(base.filter(m => m.type === 'ds')).slice(0, 6);
-              const mcqPick = shuffle(base.filter(m => m.type !== 'ds')).slice(0, 24);
-              qList = [...dsPick, ...mcqPick];
-            } else if (qType === 'ds') {
-              qList = shuffle(base).slice(0, 10);
-            } else {
-              qList = shuffle(base).slice(0, 30);
-            }
+            rawList = (qShuffle ? shuffle(base) : base).slice(0, 30);
           }
         }
-        qList = qList.map(item => item.type === 'ds' ? { ...item } : { ...item, choices: shuffle([item.a, ...item.d]) });
+        qList = rawList.map(item => item.type === 'ds' ? { ...item } : { ...item, choices: qShuffle ? shuffle([item.a, ...item.d]) : [item.a, ...item.d] });
+        saveQuizState();
+      }
+
+      function prepareQuiz() {
+        if (quizSection === 'sci') prepareSciQuiz();
+        else prepareAiQuiz();
+      }
+
+      function applyOrder(items, keyFn, savedOrder, doShuffle) {
+        const byKey = {};
+        items.forEach(it => { byKey[keyFn(it)] = it; });
+        const keys = items.map(keyFn);
+        if (savedOrder && savedOrder.length === keys.length && savedOrder.every(k => byKey[k] !== undefined)) {
+          return { list: savedOrder.map(k => byKey[k]), order: savedOrder };
+        }
+        const nextOrder = doShuffle ? shuffle(keys) : keys;
+        return { list: nextOrder.map(k => byKey[k]), order: nextOrder };
       }
 
       function renderK123Into(stage) {
         const all = SLIM_DATA.k123 || [];
-        const list = k123Filter === 'all' ? all : all.filter(q => q.type === k123Filter);
-        if (k123Idx >= list.length) k123Idx = 0;
+        const filtered = k123Filter === 'all' ? all : all.filter(q => q.type === k123Filter);
+        const ordRes = applyOrder(filtered, q => q.id, k123Order, k123Shuffle);
+        const list = ordRes.list;
+        k123Order = ordRes.order;
+        if (k123Idx >= list.length) k123Idx = Math.max(0, list.length - 1);
+        if (k123Idx < 0) k123Idx = 0;
         const cur = list[k123Idx];
+        const curPicked = cur && k123Answers[cur.id] !== undefined ? k123Answers[cur.id] : null;
+        let k123Score = 0, k123Answered = 0;
+        list.forEach(q => {
+          if (q.type !== 'Goi_Nho' && k123Answers[q.id] !== undefined) {
+            k123Answered++;
+            if (k123Answers[q.id] === q.ans) k123Score++;
+          }
+        });
         const counts = {
           all: all.length,
           Dung_Sai: all.filter(q => q.type === 'Dung_Sai').length,
           MCQ: all.filter(q => q.type === 'MCQ').length,
           Goi_Nho: all.filter(q => q.type === 'Goi_Nho').length
         };
+
+        const goPrev = () => { if (k123Idx > 0) { k123Idx--; saveQuizState(); renderK123Into(stage); } };
+        const goNext = () => { if (k123Idx < list.length - 1) { k123Idx++; saveQuizState(); renderK123Into(stage); } };
 
         let cardHtml = '';
         if (!cur) {
@@ -1555,16 +1710,16 @@
                 ${['Đ', 'S'].map(val => {
                   const lbl = val === 'Đ' ? 'ĐÚNG (Đ)' : 'SAI (S)';
                   let cls = 'bg-[var(--background)] border-[var(--border)]';
-                  if (k123Picked !== null) {
+                  if (curPicked !== null) {
                     if (val === cur.ans) cls = 'tint-ok border font-bold';
-                    else if (val === k123Picked) cls = 'tint-err border';
+                    else if (val === curPicked) cls = 'tint-err border';
                   }
                   return `<button data-k123-pick="${val}" type="button" class="tap-btn rounded-xl py-3 text-sm font-semibold border transition ${cls}">${lbl}</button>`;
                 }).join('')}
               </div>
-              ${k123Picked !== null ? `
-                <div class="${k123Picked === cur.ans ? 'tint-ok' : 'tint-warn'} border rounded-xl p-3 text-xs leading-relaxed space-y-1">
-                  <div class="font-bold">${k123Picked === cur.ans ? '✓ Chính xác!' : '✗ Đáp án: ' + esc(cur.ans_txt || cur.ans)}</div>
+              ${curPicked !== null ? `
+                <div class="${curPicked === cur.ans ? 'tint-ok' : 'tint-warn'} border rounded-xl p-3 text-xs leading-relaxed space-y-1">
+                  <div class="font-bold">${curPicked === cur.ans ? '✓ Chính xác!' : '✗ Đáp án: ' + esc(cur.ans_txt || cur.ans)}</div>
                   ${cur.note ? `<div>${esc(cur.note)}</div>` : ''}
                 </div>
               ` : ''}
@@ -1575,16 +1730,16 @@
               <div class="space-y-2 pt-1">
                 ${opts.map(o => {
                   let cls = 'bg-[var(--background)] border-[var(--border)]';
-                  if (k123Picked !== null) {
+                  if (curPicked !== null) {
                     if (o.letter === cur.ans) cls = 'tint-ok border font-semibold';
-                    else if (o.letter === k123Picked) cls = 'tint-err border';
+                    else if (o.letter === curPicked) cls = 'tint-err border';
                   }
                   return `<button data-k123-pick="${o.letter}" type="button" class="tap-btn w-full text-left px-3 py-2.5 rounded-xl border text-sm leading-snug flex items-start gap-2.5 transition ${cls}"><span class="font-bold shrink-0">${o.letter}.</span><span>${esc(o.text)}</span></button>`;
                 }).join('')}
               </div>
-              ${k123Picked !== null ? `
-                <div class="${k123Picked === cur.ans ? 'tint-ok' : 'tint-warn'} border rounded-xl p-3 text-xs leading-relaxed space-y-1">
-                  <div class="font-bold">${k123Picked === cur.ans ? '✓ Chính xác!' : '✗ Đáp án: ' + esc(cur.ans) + (cur.ans_txt ? ' — ' + esc(cur.ans_txt) : '')}</div>
+              ${curPicked !== null ? `
+                <div class="${curPicked === cur.ans ? 'tint-ok' : 'tint-warn'} border rounded-xl p-3 text-xs leading-relaxed space-y-1">
+                  <div class="font-bold">${curPicked === cur.ans ? '✓ Chính xác!' : '✗ Đáp án: ' + esc(cur.ans) + (cur.ans_txt ? ' — ' + esc(cur.ans_txt) : '')}</div>
                   ${cur.note ? `<div>${esc(cur.note)}</div>` : ''}
                 </div>
               ` : ''}
@@ -1592,8 +1747,8 @@
           } else {
             bodyHtml = `
               <div class="text-base font-bold leading-snug">${esc(cur.q)}</div>
-              <button id="k123-rev" type="button" class="tap-btn w-full rounded-xl py-2.5 text-sm font-semibold" style="background: var(--primary); color: var(--primary-foreground);">${k123Picked ? 'Ẩn đáp án' : 'Xem đáp án'}</button>
-              ${k123Picked ? `
+              <button id="k123-rev" type="button" class="tap-btn w-full rounded-xl py-2.5 text-sm font-semibold" style="background: var(--primary); color: var(--primary-foreground);">${curPicked ? 'Ẩn đáp án' : 'Xem đáp án'}</button>
+              ${curPicked ? `
                 <div class="tint-ok border rounded-xl p-3 text-xs sm:text-sm space-y-1">
                   <div class="font-bold">Đáp án: ${esc(cur.ans_txt || cur.ans)}</div>
                   ${cur.note ? `<div class="text-xs font-normal">${esc(cur.note)}</div>` : ''}
@@ -1603,7 +1758,7 @@
           }
 
           cardHtml = `
-            <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
+            <div id="k123-card" class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="badge-info px-2 py-0.5 rounded-full font-semibold">${typeLabel}</span>
@@ -1618,13 +1773,20 @@
                 <button id="k123-prev" type="button" ${k123Idx > 0 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40">← Câu trước</button>
                 <button id="k123-next" type="button" ${k123Idx < list.length - 1 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold disabled:opacity-40" style="background: var(--primary); color: var(--primary-foreground);">Câu tiếp →</button>
               </div>
+              <div class="text-center text-[11px] text-[var(--muted-foreground)]">👆 Vuốt trái/phải để lướt câu (không cần chọn đáp án)</div>
             </div>
           `;
         }
 
         stage.innerHTML = `
-          <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3 space-y-2">
-            <div class="text-xs font-bold">Đề review K123 — CLB YHCT 2025–2026 (${all.length} câu)</div>
+          <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="text-xs font-bold">Đề review K123 — CLB YHCT 2025–2026 (${all.length} câu)</div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button id="k123-shuffle" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${k123Shuffle ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">${k123Shuffle ? '🔀 Trộn câu' : '⇄ Theo thứ tự'}</button>
+                <button id="k123-reset" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Làm lại</button>
+              </div>
+            </div>
             <div class="flex flex-wrap items-center gap-1.5">
               ${[
                 { id: 'all', label: `Tất cả (${counts.all})` },
@@ -1638,31 +1800,54 @@
         `;
 
         stage.querySelectorAll('[data-k123-f]').forEach(b => b.addEventListener('click', () => {
-          k123Filter = b.dataset.k123F; k123Idx = 0; k123Picked = null; renderK123Into(stage);
+          k123Filter = b.dataset.k123F; k123Idx = 0; k123Order = [];
+          saveQuizState(); renderK123Into(stage);
         }));
+        el('k123-shuffle').addEventListener('click', () => {
+          k123Shuffle = !k123Shuffle; k123Order = []; k123Idx = 0;
+          saveQuizState(); renderK123Into(stage);
+        });
+        el('k123-reset').addEventListener('click', () => {
+          list.forEach(q => { delete k123Answers[q.id]; });
+          k123Idx = 0; if (k123Shuffle) k123Order = [];
+          saveQuizState(); renderK123Into(stage);
+        });
         stage.querySelectorAll('[data-k123-pick]').forEach(b => b.addEventListener('click', () => {
-          if (k123Picked !== null) return;
-          k123Picked = b.dataset.k123Pick;
-          k123Answered++;
-          if (k123Picked === cur.ans) k123Score++;
-          renderK123Into(stage);
+          if (k123Answers[cur.id] !== undefined) return;
+          k123Answers[cur.id] = b.dataset.k123Pick;
+          saveQuizState(); renderK123Into(stage);
         }));
         const kr = el('k123-rev');
-        if (kr) kr.addEventListener('click', () => { k123Picked = !k123Picked; renderK123Into(stage); });
+        if (kr) kr.addEventListener('click', () => {
+          k123Answers[cur.id] = !curPicked;
+          saveQuizState(); renderK123Into(stage);
+        });
         const kp = el('k123-prev');
-        if (kp) kp.addEventListener('click', () => { if (k123Idx > 0) { k123Idx--; k123Picked = null; renderK123Into(stage); } });
+        if (kp) kp.addEventListener('click', goPrev);
         const kn = el('k123-next');
-        if (kn) kn.addEventListener('click', () => { if (k123Idx < list.length - 1) { k123Idx++; k123Picked = null; renderK123Into(stage); } });
+        if (kn) kn.addEventListener('click', goNext);
+        attachSwipeNav(el('k123-card'), goPrev, goNext);
       }
 
       function buildRandomEoc() {
         const pool = [];
-        (SLIM_DATA.eoc || []).forEach(tp => {
-          tp.mcqs.forEach(q => pool.push({ kind: 'mcq', topic: tp.title, ...q }));
-          tp.tfs.forEach(q => pool.push({ kind: 'tf', topic: tp.title, ...q }));
+        (SLIM_DATA.eoc || []).forEach((tp, ti) => {
+          tp.mcqs.forEach((_, oi) => pool.push({ key: `eoc_${ti}_mcq_${oi}`, kind: 'mcq', topicIdx: ti, origIdx: oi }));
+          tp.tfs.forEach((_, oi) => pool.push({ key: `eoc_${ti}_tf_${oi}`, kind: 'tf', topicIdx: ti, origIdx: oi }));
         });
-        eocRandList = shuffle(pool).slice(0, 20);
-        eocQIdx = 0; eocPicked = null; eocScore = 0; eocAnswered = 0;
+        eocRandKeys = shuffle(pool).slice(0, 20);
+        eocQIdx = 0;
+        saveQuizState();
+      }
+
+      function resolveEocItem(entry) {
+        const topics = SLIM_DATA.eoc || [];
+        const tp = topics[entry.topicIdx];
+        if (!tp) return null;
+        if (entry.kind === 'mcq' && tp.mcqs[entry.origIdx]) return { _key: entry.key, kind: 'mcq', topic: tp.title, ...tp.mcqs[entry.origIdx] };
+        if (entry.kind === 'tf' && tp.tfs[entry.origIdx]) return { _key: entry.key, kind: 'tf', topic: tp.title, ...tp.tfs[entry.origIdx] };
+        if (entry.kind === 'short' && tp.shorts[entry.origIdx]) return { _key: entry.key, kind: 'short', topic: tp.title, ...tp.shorts[entry.origIdx] };
+        return null;
       }
 
       function renderEocInto(stage) {
@@ -1677,16 +1862,33 @@
 
         let list = [];
         if (isRand) {
-          if (!eocRandList.length) buildRandomEoc();
-          list = eocRandList;
+          if (!eocRandKeys.length) buildRandomEoc();
+          list = eocRandKeys.map(resolveEocItem).filter(Boolean);
         } else {
-          if (eocPart === 'mcq') list = tp.mcqs.map(x => ({ kind: 'mcq', ...x }));
-          else if (eocPart === 'tf') list = tp.tfs.map(x => ({ kind: 'tf', ...x }));
-          else list = tp.shorts.map(x => ({ kind: 'short', ...x }));
+          const ti = topics.indexOf(tp);
+          let raw = [];
+          if (eocPart === 'mcq') raw = tp.mcqs.map((x, oi) => ({ _key: `eoc_${ti}_mcq_${oi}`, kind: 'mcq', ...x }));
+          else if (eocPart === 'tf') raw = tp.tfs.map((x, oi) => ({ _key: `eoc_${ti}_tf_${oi}`, kind: 'tf', ...x }));
+          else raw = tp.shorts.map((x, oi) => ({ _key: `eoc_${ti}_short_${oi}`, kind: 'short', ...x }));
+          const ordRes = applyOrder(raw, x => x._key, eocOrder, eocShuffle);
+          list = ordRes.list;
+          eocOrder = ordRes.order;
         }
 
-        if (eocQIdx >= list.length) eocQIdx = 0;
+        if (eocQIdx >= list.length) eocQIdx = Math.max(0, list.length - 1);
+        if (eocQIdx < 0) eocQIdx = 0;
         const cur = list[eocQIdx];
+        const curPicked = cur && eocAnswers[cur._key] !== undefined ? eocAnswers[cur._key] : null;
+        let eocScore = 0, eocAnswered = 0;
+        list.forEach(q => {
+          if (q.kind !== 'short' && eocAnswers[q._key] !== undefined) {
+            eocAnswered++;
+            if ((q.kind === 'mcq' && eocAnswers[q._key] === q.ans_idx) || (q.kind === 'tf' && eocAnswers[q._key] === q.ans)) eocScore++;
+          }
+        });
+
+        const goPrev = () => { if (eocQIdx > 0) { eocQIdx--; saveQuizState(); renderEocInto(stage); } };
+        const goNext = () => { if (eocQIdx < list.length - 1) { eocQIdx++; saveQuizState(); renderEocInto(stage); } };
 
         let cardHtml = '';
         if (!list.length) {
@@ -1694,7 +1896,7 @@
         } else if (cur.kind === 'mcq') {
           const letters = ['A', 'B', 'C', 'D', 'E'];
           cardHtml = `
-            <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
+            <div id="eoc-card" class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
               <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
                 <span class="badge-info px-2 py-0.5 rounded-full font-semibold">Trắc nghiệm EOC</span>
                 <span class="tabular-nums font-semibold">Câu ${eocQIdx + 1}/${list.length}${eocAnswered ? ` • Đúng ${eocScore}/${eocAnswered}` : ''}</span>
@@ -1704,9 +1906,9 @@
               <div class="space-y-2">
                 ${cur.opts.map((opt, oi) => {
                   let cls = 'bg-[var(--background)] border-[var(--border)]';
-                  if (eocPicked !== null) {
+                  if (curPicked !== null) {
                     if (oi === cur.ans_idx) cls = 'tint-ok border font-semibold';
-                    else if (oi === eocPicked) cls = 'tint-err border';
+                    else if (oi === curPicked) cls = 'tint-err border';
                   }
                   return `<button data-eoc-pick="${oi}" class="tap-btn w-full text-left px-3 py-2.5 rounded-xl border text-sm leading-snug flex items-start gap-2.5 transition ${cls}"><span class="font-bold shrink-0">${letters[oi] || (oi+1)}.</span><span>${esc(opt)}</span></button>`;
                 }).join('')}
@@ -1715,11 +1917,12 @@
                 <button id="eoc-prev" type="button" ${eocQIdx > 0 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40">← Câu trước</button>
                 <button id="eoc-next" type="button" ${eocQIdx < list.length - 1 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold disabled:opacity-40" style="background: var(--primary); color: var(--primary-foreground);">Câu tiếp →</button>
               </div>
+              <div class="text-center text-[11px] text-[var(--muted-foreground)]">👆 Vuốt trái/phải để lướt câu (không cần chọn đáp án)</div>
             </div>
           `;
         } else if (cur.kind === 'tf') {
           cardHtml = `
-            <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
+            <div id="eoc-card" class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
               <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
                 <span class="badge-warn px-2 py-0.5 rounded-full font-semibold">Đúng / Sai EOC</span>
                 <span class="tabular-nums font-semibold">Câu ${eocQIdx + 1}/${list.length}${eocAnswered ? ` • Đúng ${eocScore}/${eocAnswered}` : ''}</span>
@@ -1730,9 +1933,9 @@
                 ${['Đ', 'S'].map(val => {
                   const lbl = val === 'Đ' ? 'ĐÚNG (Đ)' : 'SAI (S)';
                   let cls = 'bg-[var(--background)] border-[var(--border)]';
-                  if (eocPicked !== null) {
+                  if (curPicked !== null) {
                     if (val === cur.ans) cls = 'tint-ok border font-bold';
-                    else if (val === eocPicked) cls = 'tint-err border';
+                    else if (val === curPicked) cls = 'tint-err border';
                   }
                   return `<button data-eoc-pick="${val}" class="tap-btn rounded-xl py-3 text-sm font-semibold border transition ${cls}">${lbl}</button>`;
                 }).join('')}
@@ -1741,18 +1944,19 @@
                 <button id="eoc-prev" type="button" ${eocQIdx > 0 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40">← Câu trước</button>
                 <button id="eoc-next" type="button" ${eocQIdx < list.length - 1 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold disabled:opacity-40" style="background: var(--primary); color: var(--primary-foreground);">Câu tiếp →</button>
               </div>
+              <div class="text-center text-[11px] text-[var(--muted-foreground)]">👆 Vuốt trái/phải để lướt câu (không cần chọn đáp án)</div>
             </div>
           `;
         } else {
           cardHtml = `
-            <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
+            <div id="eoc-card" class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
               <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
                 <span class="badge-muted px-2 py-0.5 rounded-full font-semibold">Trả lời ngắn / Điền khuyết EOC</span>
                 <span class="tabular-nums font-semibold">Câu ${eocQIdx + 1}/${list.length}</span>
               </div>
               <div class="text-base font-bold leading-snug">${esc(cur.q)}</div>
-              <button id="eoc-rev-short" type="button" class="tap-btn w-full rounded-xl py-2.5 text-sm font-semibold" style="background: var(--primary); color: var(--primary-foreground);">${eocPicked ? 'Ẩn đáp án' : 'Xem đáp án'}</button>
-              ${eocPicked ? `
+              <button id="eoc-rev-short" type="button" class="tap-btn w-full rounded-xl py-2.5 text-sm font-semibold" style="background: var(--primary); color: var(--primary-foreground);">${curPicked ? 'Ẩn đáp án' : 'Xem đáp án'}</button>
+              ${curPicked ? `
                 <div class="tint-ok border rounded-xl p-3 space-y-1 text-sm font-semibold">
                   ${cur.ans.map(a => `<div>${esc(a)}</div>`).join('')}
                 </div>
@@ -1761,15 +1965,20 @@
                 <button id="eoc-prev" type="button" ${eocQIdx > 0 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40">← Câu trước</button>
                 <button id="eoc-next" type="button" ${eocQIdx < list.length - 1 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40">Câu tiếp →</button>
               </div>
+              <div class="text-center text-[11px] text-[var(--muted-foreground)]">👆 Vuốt trái/phải để lướt câu (không cần chọn đáp án)</div>
             </div>
           `;
         }
 
         stage.innerHTML = `
           <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3 space-y-2.5">
-            <div class="flex items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="text-xs font-bold">Đề RV EOC (25 bài • 1.385 câu có đáp án)</div>
-              <button id="eoc-rand-btn" type="button" class="tap-btn px-3 py-1 rounded-full text-xs font-semibold border transition ${isRand ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">🎲 Ngẫu nhiên 20</button>
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${!isRand ? `<button id="eoc-shuffle" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${eocShuffle ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">${eocShuffle ? '🔀 Trộn câu' : '⇄ Theo thứ tự'}</button>` : ''}
+                <button id="eoc-reset" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">${isRand ? 'Trộn 20 mới' : 'Làm lại'}</button>
+                <button id="eoc-rand-btn" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${isRand ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">🎲 Ngẫu nhiên 20</button>
+              </div>
             </div>
             <select id="sel-eoc-topic" class="w-full px-3 py-2 rounded-xl text-xs bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)]">
               <option value="-1" ${isRand ? 'selected' : ''}>🎲 Ngẫu nhiên 20 câu từ tất cả 25 bài</option>
@@ -1787,71 +1996,100 @@
         `;
 
         el('eoc-rand-btn').addEventListener('click', () => { eocTopicIdx = -1; buildRandomEoc(); renderEocInto(stage); });
+        const esh = el('eoc-shuffle');
+        if (esh) esh.addEventListener('click', () => { eocShuffle = !eocShuffle; eocOrder = []; eocQIdx = 0; saveQuizState(); renderEocInto(stage); });
+        el('eoc-reset').addEventListener('click', () => {
+          if (isRand) {
+            eocRandKeys.forEach(e => { delete eocAnswers[e.key]; });
+            buildRandomEoc();
+          } else {
+            list.forEach(q => { delete eocAnswers[q._key]; });
+            eocQIdx = 0; if (eocShuffle) eocOrder = [];
+            saveQuizState();
+          }
+          renderEocInto(stage);
+        });
         el('sel-eoc-topic').addEventListener('change', (e) => {
           eocTopicIdx = Number(e.target.value);
-          eocQIdx = 0; eocPicked = null; eocScore = 0; eocAnswered = 0;
+          eocQIdx = 0; eocOrder = [];
           if (eocTopicIdx === -1) buildRandomEoc();
           else if (topics[eocTopicIdx].mcqs.length === 0 && topics[eocTopicIdx].tfs.length > 0) eocPart = 'tf';
           else if (topics[eocTopicIdx].mcqs.length === 0 && topics[eocTopicIdx].tfs.length === 0) eocPart = 'short';
           else eocPart = 'mcq';
-          renderEocInto(stage);
+          saveQuizState(); renderEocInto(stage);
         });
-        stage.querySelectorAll('[data-eoc-part]').forEach(b => b.addEventListener('click', () => { eocPart = b.dataset.eocPart; eocQIdx = 0; eocPicked = null; renderEocInto(stage); }));
+        stage.querySelectorAll('[data-eoc-part]').forEach(b => b.addEventListener('click', () => {
+          eocPart = b.dataset.eocPart; eocQIdx = 0; eocOrder = [];
+          saveQuizState(); renderEocInto(stage);
+        }));
         stage.querySelectorAll('[data-eoc-pick]').forEach(b => b.addEventListener('click', () => {
-          if (eocPicked !== null) return;
+          if (eocAnswers[cur._key] !== undefined) return;
           const raw = b.dataset.eocPick;
-          if (cur.kind === 'mcq') {
-            eocPicked = Number(raw);
-            eocAnswered++;
-            if (eocPicked === cur.ans_idx) eocScore++;
-          } else if (cur.kind === 'tf') {
-            eocPicked = raw;
-            eocAnswered++;
-            if (eocPicked === cur.ans) eocScore++;
-          }
-          renderEocInto(stage);
+          eocAnswers[cur._key] = cur.kind === 'mcq' ? Number(raw) : raw;
+          saveQuizState(); renderEocInto(stage);
         }));
         const rs = el('eoc-rev-short');
-        if (rs) rs.addEventListener('click', () => { eocPicked = !eocPicked; renderEocInto(stage); });
+        if (rs) rs.addEventListener('click', () => { eocAnswers[cur._key] = !curPicked; saveQuizState(); renderEocInto(stage); });
         const ep = el('eoc-prev');
-        if (ep) ep.addEventListener('click', () => { if (eocQIdx > 0) { eocQIdx--; eocPicked = null; renderEocInto(stage); } });
+        if (ep) ep.addEventListener('click', goPrev);
         const en = el('eoc-next');
-        if (en) en.addEventListener('click', () => { if (eocQIdx < list.length - 1) { eocQIdx++; eocPicked = null; renderEocInto(stage); } });
+        if (en) en.addEventListener('click', goNext);
+        attachSwipeNav(el('eoc-card'), goPrev, goNext);
       }
 
       function renderRhmInto(stage) {
         const all = SLIM_DATA.rhm || [];
-        const list = rhmFilter === 'all' ? all : all.filter(q => q.type === rhmFilter);
-        if (rhmIdx >= list.length) rhmIdx = 0;
+        const filtered = rhmFilter === 'all' ? all : all.filter(q => q.type === rhmFilter);
+        const ordRes = applyOrder(filtered, q => q.id, rhmOrder, rhmShuffle);
+        const list = ordRes.list;
+        rhmOrder = ordRes.order;
+        if (rhmIdx >= list.length) rhmIdx = Math.max(0, list.length - 1);
+        if (rhmIdx < 0) rhmIdx = 0;
         const cur = list[rhmIdx];
         const dsCnt = all.filter(q => q.type === 'ds').length;
         const mcqCnt = all.filter(q => q.type === 'mcq').length;
         const highlightNeg = (txt) => esc(txt).replace(/\b(KHÔNG|SAI|NGOẠI TRỪ|không|sai)\b/g, (m) => (m === m.toUpperCase() ? `<span class="badge-err px-1 py-0.5 rounded-md font-bold">${m}</span>` : m));
         const fmtMultiline = (txt) => highlightNeg(txt).replace(/\n/g, '<br>');
 
+        let rhmScore = 0, rhmAnswered = 0;
+        list.forEach(q => {
+          const rec = rhmAnswers[q.id];
+          if (!rec) return;
+          if (q.type === 'ds' && rec.dsGraded) {
+            rhmAnswered++;
+            if (q.items.every((it, idx) => rec.dsPicks && rec.dsPicks[idx] === it.ans)) rhmScore++;
+          } else if (q.type === 'mcq' && rec.picked !== null && rec.picked !== undefined) {
+            rhmAnswered++;
+            if (rec.picked === q.ans_idx) rhmScore++;
+          }
+        });
+
+        const goPrev = () => { if (rhmIdx > 0) { rhmIdx--; saveQuizState(); renderRhmInto(stage); } };
+        const goNext = () => { if (rhmIdx < list.length - 1) { rhmIdx++; saveQuizState(); renderRhmInto(stage); } };
+
         let cardHtml = '';
         if (!cur) {
           cardHtml = `<div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-4 text-xs text-[var(--muted-foreground)]">Chưa có câu hỏi Đề RHM.</div>`;
         } else if (cur.type === 'ds') {
           const nItems = (cur.items || []).length;
-          if (rhmDsPicks.length !== nItems) rhmDsPicks = Array(nItems).fill(null);
-          const pickedCnt = rhmDsPicks.filter(x => x !== null).length;
-          const correctSubCnt = rhmDsGraded ? cur.items.reduce((acc, it, idx) => acc + (rhmDsPicks[idx] === it.ans ? 1 : 0), 0) : 0;
+          const rec = rhmAnswers[cur.id] || { dsPicks: Array(nItems).fill(null), dsGraded: false };
+          const picks = (Array.isArray(rec.dsPicks) && rec.dsPicks.length === nItems) ? rec.dsPicks : Array(nItems).fill(null);
+          const graded = !!rec.dsGraded;
+          const pickedCnt = picks.filter(x => x !== null).length;
+          const correctSubCnt = graded ? cur.items.reduce((acc, it, idx) => acc + (picks[idx] === it.ans ? 1 : 0), 0) : 0;
           const dsLetters = ['A', 'B', 'C', 'D'];
           cardHtml = `
-            <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
+            <div id="rhm-card" class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="badge-info px-2 py-0.5 rounded-full font-semibold">Câu ${cur.no} • Đúng / Sai (${nItems} ý)</span>
-                </div>
+                <span class="badge-info px-2 py-0.5 rounded-full font-semibold">Câu ${cur.no} • Đúng / Sai (${nItems} ý)</span>
                 <span class="tabular-nums font-semibold">${rhmIdx + 1}/${list.length} • Đúng ${rhmScore}/${rhmAnswered}</span>
               </div>
               <div class="tint-primary border rounded-xl p-3 text-sm sm:text-base font-bold leading-snug">${fmtMultiline(cur.stem)}</div>
               <div class="space-y-2.5 pt-0.5">
                 ${cur.items.map((it, ii) => {
-                  const pVal = rhmDsPicks[ii];
-                  const isRight = rhmDsGraded && pVal === it.ans;
-                  const boxCls = rhmDsGraded ? (isRight ? 'tint-ok border' : 'tint-err border') : 'bg-[var(--background)] border-[var(--border)]';
+                  const pVal = picks[ii];
+                  const isRight = graded && pVal === it.ans;
+                  const boxCls = graded ? (isRight ? 'tint-ok border' : 'tint-err border') : 'bg-[var(--background)] border-[var(--border)]';
                   return `
                     <div class="rounded-xl border p-3 space-y-2 ${boxCls}">
                       <div class="text-sm leading-snug"><strong class="font-bold">${dsLetters[ii]}.</strong> ${fmtMultiline(it.text)}</div>
@@ -1859,7 +2097,7 @@
                         ${[true, false].map(val => {
                           const lbl = val ? 'ĐÚNG (Đ)' : 'SAI (S)';
                           let btnCls = 'bg-[var(--card)] border-[var(--border)]';
-                          if (!rhmDsGraded) {
+                          if (!graded) {
                             if (pVal === val) btnCls = 'tint-primary border font-bold';
                           } else {
                             if (val === it.ans) btnCls = 'tint-ok border font-bold';
@@ -1868,12 +2106,12 @@
                           return `<button data-rhm-dspick="${ii}" data-rhm-dsval="${val ? '1' : '0'}" type="button" class="tap-btn rounded-lg py-2 text-xs font-semibold border transition ${btnCls}">${lbl}</button>`;
                         }).join('')}
                       </div>
-                      ${rhmDsGraded ? `<div class="text-xs leading-relaxed pt-0.5"><strong class="font-bold">${it.ans ? 'Đáp án: ĐÚNG' : 'Đáp án: SAI'}</strong> — ${esc(it.exp)}</div>` : ''}
+                      ${graded ? `<div class="text-xs leading-relaxed pt-0.5"><strong class="font-bold">${it.ans ? 'Đáp án: ĐÚNG' : 'Đáp án: SAI'}</strong> — ${esc(it.exp)}</div>` : ''}
                     </div>
                   `;
                 }).join('')}
               </div>
-              ${!rhmDsGraded ? `
+              ${!graded ? `
                 <button id="rhm-ds-grade" type="button" ${pickedCnt < nItems ? 'disabled' : ''} class="tap-btn w-full rounded-xl py-2.5 text-sm font-semibold disabled:opacity-40" style="background: var(--primary); color: var(--primary-foreground);">${pickedCnt < nItems ? `Chọn đủ ${nItems} ý để chấm (${pickedCnt}/${nItems})` : 'Chấm câu Đúng/Sai →'}</button>
               ` : `
                 <div class="${correctSubCnt === nItems ? 'tint-ok' : 'tint-warn'} border rounded-xl p-3 text-xs leading-relaxed font-semibold">
@@ -1884,13 +2122,16 @@
                 <button id="rhm-prev" type="button" ${rhmIdx > 0 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40">← Câu trước</button>
                 <button id="rhm-next" type="button" ${rhmIdx < list.length - 1 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold disabled:opacity-40" style="background: var(--primary); color: var(--primary-foreground);">Câu tiếp →</button>
               </div>
+              <div class="text-center text-[11px] text-[var(--muted-foreground)]">👆 Vuốt trái/phải để lướt câu (không cần chọn đáp án)</div>
             </div>
           `;
         } else {
           const letters = ['A', 'B', 'C', 'D'];
           const opts = cur.opts || [];
+          const rec = rhmAnswers[cur.id];
+          const picked = (rec && rec.picked !== undefined) ? rec.picked : null;
           cardHtml = `
-            <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
+            <div id="rhm-card" class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
                 <span class="badge-muted px-2 py-0.5 rounded-full font-semibold">Câu ${cur.no} • Trắc nghiệm</span>
                 <span class="tabular-nums font-semibold">${rhmIdx + 1}/${list.length} • Đúng ${rhmScore}/${rhmAnswered}</span>
@@ -1899,16 +2140,16 @@
               <div class="space-y-2 pt-1">
                 ${opts.map((opt, oi) => {
                   let cls = 'bg-[var(--background)] border-[var(--border)]';
-                  if (rhmPicked !== null) {
+                  if (picked !== null) {
                     if (oi === cur.ans_idx) cls = 'tint-ok border font-semibold';
-                    else if (oi === rhmPicked) cls = 'tint-err border';
+                    else if (oi === picked) cls = 'tint-err border';
                   }
                   return `<button data-rhm-pick="${oi}" type="button" class="tap-btn w-full text-left px-3 py-2.5 rounded-xl border text-sm leading-snug flex items-start gap-2.5 transition ${cls}"><span class="font-bold shrink-0">${letters[oi]}.</span><span>${esc(opt)}</span></button>`;
                 }).join('')}
               </div>
-              ${rhmPicked !== null ? `
-                <div class="${rhmPicked === cur.ans_idx ? 'tint-ok' : 'tint-warn'} border rounded-xl p-3 text-xs leading-relaxed space-y-1">
-                  <div class="font-bold">${rhmPicked === cur.ans_idx ? '✓ Chính xác!' : `✗ Chưa đúng — Đáp án: ${letters[cur.ans_idx]}. ${esc(opts[cur.ans_idx] || '')}`}</div>
+              ${picked !== null ? `
+                <div class="${picked === cur.ans_idx ? 'tint-ok' : 'tint-warn'} border rounded-xl p-3 text-xs leading-relaxed space-y-1">
+                  <div class="font-bold">${picked === cur.ans_idx ? '✓ Chính xác!' : `✗ Chưa đúng — Đáp án: ${letters[cur.ans_idx]}. ${esc(opts[cur.ans_idx] || '')}`}</div>
                   <div>${esc(cur.exp)}</div>
                 </div>
               ` : ''}
@@ -1916,6 +2157,7 @@
                 <button id="rhm-prev" type="button" ${rhmIdx > 0 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40">← Câu trước</button>
                 <button id="rhm-next" type="button" ${rhmIdx < list.length - 1 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold disabled:opacity-40" style="background: var(--primary); color: var(--primary-foreground);">Câu tiếp →</button>
               </div>
+              <div class="text-center text-[11px] text-[var(--muted-foreground)]">👆 Vuốt trái/phải để lướt câu (không cần chọn đáp án)</div>
             </div>
           `;
         }
@@ -1924,7 +2166,10 @@
           <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="text-xs font-bold">🦷 Đề RHM (${all.length} câu • ${dsCnt} Đ/S + ${mcqCnt} MCQ)</div>
-              <button id="rhm-reset" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Làm lại</button>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button id="rhm-shuffle" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${rhmShuffle ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">${rhmShuffle ? '🔀 Trộn câu' : '⇄ Theo thứ tự'}</button>
+                <button id="rhm-reset" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Làm lại</button>
+              </div>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
               ${[
@@ -1934,54 +2179,58 @@
               ].map(f => `<button data-rhm-f="${f.id}" type="button" class="tap-btn px-2.5 py-1 rounded-full text-xs font-semibold border transition ${rhmFilter === f.id ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">${f.label}</button>`).join('')}
             </div>
             <select id="sel-rhm-jump" class="w-full px-3 py-2 rounded-xl text-xs bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)]">
-              ${list.map((q, idx) => `<option value="${idx}" ${idx === rhmIdx ? 'selected' : ''}>Câu ${q.no}: ${esc((q.type === 'ds' ? q.stem : q.q).replace(/\n/g, ' ').slice(0, 68))}</option>`).join('')}
+              ${list.map((q, idx) => `<option value="${idx}" ${idx === rhmIdx ? 'selected' : ''}>${idx + 1}. [Câu ${q.no}] ${esc((q.type === 'ds' ? q.stem : q.q).replace(/\n/g, ' ').slice(0, 62))}</option>`).join('')}
             </select>
           </div>
           ${cardHtml}
         `;
 
         stage.querySelectorAll('[data-rhm-f]').forEach(b => b.addEventListener('click', () => {
-          rhmFilter = b.dataset.rhmF; rhmIdx = 0; rhmPicked = null; rhmDsPicks = []; rhmDsGraded = false;
-          renderRhmInto(stage);
+          rhmFilter = b.dataset.rhmF; rhmIdx = 0; rhmOrder = [];
+          saveQuizState(); renderRhmInto(stage);
         }));
+        el('rhm-shuffle').addEventListener('click', () => {
+          rhmShuffle = !rhmShuffle; rhmOrder = []; rhmIdx = 0;
+          saveQuizState(); renderRhmInto(stage);
+        });
         const jmp = el('sel-rhm-jump');
         if (jmp) jmp.addEventListener('change', (e) => {
-          rhmIdx = Number(e.target.value); rhmPicked = null; rhmDsPicks = []; rhmDsGraded = false;
-          renderRhmInto(stage);
+          rhmIdx = Number(e.target.value);
+          saveQuizState(); renderRhmInto(stage);
         });
         const rrst = el('rhm-reset');
         if (rrst) rrst.addEventListener('click', () => {
-          rhmIdx = 0; rhmPicked = null; rhmDsPicks = []; rhmDsGraded = false; rhmScore = 0; rhmAnswered = 0;
-          renderRhmInto(stage);
+          list.forEach(q => { delete rhmAnswers[q.id]; });
+          rhmIdx = 0; if (rhmShuffle) rhmOrder = [];
+          saveQuizState(); renderRhmInto(stage);
         });
         stage.querySelectorAll('[data-rhm-dspick]').forEach(b => b.addEventListener('click', () => {
-          if (rhmDsGraded) return;
-          rhmDsPicks[Number(b.dataset.rhmDspick)] = b.dataset.rhmDsval === '1';
-          renderRhmInto(stage);
+          const nItems = (cur.items || []).length;
+          const prev = rhmAnswers[cur.id] || { dsPicks: Array(nItems).fill(null), dsGraded: false };
+          if (prev.dsGraded) return;
+          const nextPicks = (Array.isArray(prev.dsPicks) && prev.dsPicks.length === nItems) ? prev.dsPicks.slice() : Array(nItems).fill(null);
+          nextPicks[Number(b.dataset.rhmDspick)] = b.dataset.rhmDsval === '1';
+          rhmAnswers[cur.id] = { dsPicks: nextPicks, dsGraded: false };
+          saveQuizState(); renderRhmInto(stage);
         }));
         const dg = el('rhm-ds-grade');
         if (dg) dg.addEventListener('click', () => {
-          if (rhmDsGraded || rhmDsPicks.some(x => x === null)) return;
-          rhmDsGraded = true;
-          rhmAnswered++;
-          if (cur.items.every((it, idx) => rhmDsPicks[idx] === it.ans)) rhmScore++;
-          renderRhmInto(stage);
+          const prev = rhmAnswers[cur.id];
+          if (!prev || prev.dsGraded || prev.dsPicks.some(x => x === null)) return;
+          rhmAnswers[cur.id] = { dsPicks: prev.dsPicks, dsGraded: true };
+          saveQuizState(); renderRhmInto(stage);
         });
         stage.querySelectorAll('[data-rhm-pick]').forEach(b => b.addEventListener('click', () => {
-          if (rhmPicked !== null) return;
-          rhmPicked = Number(b.dataset.rhmPick);
-          rhmAnswered++;
-          if (rhmPicked === cur.ans_idx) rhmScore++;
-          renderRhmInto(stage);
+          const prev = rhmAnswers[cur.id];
+          if (prev && prev.picked !== null && prev.picked !== undefined) return;
+          rhmAnswers[cur.id] = { picked: Number(b.dataset.rhmPick) };
+          saveQuizState(); renderRhmInto(stage);
         }));
         const rp = el('rhm-prev');
-        if (rp) rp.addEventListener('click', () => {
-          if (rhmIdx > 0) { rhmIdx--; rhmPicked = null; rhmDsPicks = []; rhmDsGraded = false; renderRhmInto(stage); }
-        });
+        if (rp) rp.addEventListener('click', goPrev);
         const rn = el('rhm-next');
-        if (rn) rn.addEventListener('click', () => {
-          if (rhmIdx < list.length - 1) { rhmIdx++; rhmPicked = null; rhmDsPicks = []; rhmDsGraded = false; renderRhmInto(stage); }
-        });
+        if (rn) rn.addEventListener('click', goNext);
+        attachSwipeNav(el('rhm-card'), goPrev, goNext);
       }
 
       function renderQuiz() {
@@ -2005,7 +2254,9 @@
 
         root.querySelectorAll('[data-qsec]').forEach(b => b.addEventListener('click', () => {
           quizSection = b.dataset.qsec;
-          if (quizSection === 'sci' || quizSection === 'ai') prepareQuiz();
+          if (quizSection === 'sci' && !sciList.length) prepareSciQuiz();
+          if (quizSection === 'ai' && !qList.length) prepareAiQuiz();
+          saveQuizState();
           renderQuiz();
         }));
 
@@ -2013,6 +2264,33 @@
         if (quizSection === 'k123') { renderK123Into(stage); return; }
         if (quizSection === 'eoc') { renderEocInto(stage); return; }
         if (quizSection === 'rhm') { renderRhmInto(stage); return; }
+
+        const isSci = (quizSection === 'sci');
+        if (isSci && !sciList.length) sciList = buildSciQuestions();
+        if (!isSci && !qList.length) prepareAiQuiz();
+
+        const activeList = isSci ? sciList : qList;
+        let activeIdx = isSci ? sciIdx : qIdx;
+        if (activeIdx >= activeList.length) activeIdx = Math.max(0, activeList.length - 1);
+        if (activeIdx < 0) activeIdx = 0;
+        if (isSci) sciIdx = activeIdx; else qIdx = activeIdx;
+        const activeAnswers = isSci ? sciAnswers : qAnswers;
+        const activeDone = isSci ? sciDone : qDone;
+
+        let activeScore = 0, activeAnswered = 0;
+        activeList.forEach(item => {
+          const rec = activeAnswers[item.id];
+          if (rec === undefined || rec === null) return;
+          if (item.type === 'ds') {
+            if (rec.dsGraded) {
+              activeAnswered++;
+              if (item.items.every((it, idx) => rec.dsPicks && rec.dsPicks[idx] === it.ans)) activeScore++;
+            }
+          } else {
+            activeAnswered++;
+            if (rec === item.a) activeScore++;
+          }
+        });
 
         const validSci = SLIM_DATA.pathogens.filter(p => p.id !== 'vr78' && p.sci);
         const sciBuois = Array.from(new Set(validSci.map(p => p.buoi).filter(Boolean))).sort((a, b) => {
@@ -2024,9 +2302,15 @@
         const sciByBuoi = sciBuoi === 'all' ? validSci : validSci.filter(p => p.buoi === sciBuoi);
         const focusSciCount = sciByBuoi.filter(p => p.tier !== 'mo_rong').length;
         const modePoolForCount = sciFilter === 'focus' ? validSci.filter(p => p.tier !== 'mo_rong') : validSci;
-        const sciSubHtml = quizSection === 'sci' ? `
+        const sciSubHtml = isSci ? `
           <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3 space-y-2.5">
-            <div class="text-xs font-bold">Luyện tên khoa học (${sciBuoi === 'all' ? `${validSci.length} tác nhân` : `${sciBuoi} • ${sciByBuoi.length} tác nhân`})</div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="text-xs font-bold">Luyện tên khoa học (${sciBuoi === 'all' ? `${validSci.length} tác nhân` : `${sciBuoi} • ${sciByBuoi.length} tác nhân`})</div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button id="sci-shuffle" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${sciShuffle ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">${sciShuffle ? '🔀 Trộn câu' : '⇄ Theo thứ tự'}</button>
+                <button id="sci-reset" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Làm lại</button>
+              </div>
+            </div>
             <div class="flex flex-wrap items-center gap-1.5">
               ${[
                 { id: 'focus', label: `📚 Theo lịch học (${focusSciCount} câu)` },
@@ -2053,11 +2337,14 @@
         const aiDsCnt = scopeAi.filter(m => m.type === 'ds').length;
         const aiMcqCnt = scopeAi.filter(m => m.type !== 'ds').length;
         const aiPoolNow = getFilteredAiPool();
-        const aiSubHtml = quizSection === 'ai' ? `
+        const aiSubHtml = !isSci ? `
           <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-1.5">
               <div class="text-xs font-bold">Đề AI chuẩn cấu trúc thi (${scopeAi.length} câu • ${aiDsCnt} cụm Đ/S + ${aiMcqCnt} MCQ)</div>
-              <span class="badge-ok px-2 py-0.5 rounded-full text-[11px] font-semibold">100% đúng lịch học</span>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button id="ai-shuffle" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${qShuffle ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">${qShuffle ? '🔀 Trộn câu' : '⇄ Theo thứ tự'}</button>
+                <button id="ai-reset" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Làm lại</button>
+              </div>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
               ${[
@@ -2089,34 +2376,60 @@
         ` : '';
 
         const highlightNeg = (txt) => esc(txt).replace(/\b(KHÔNG|SAI|NGOẠI TRỪ)\b/g, '<span class="badge-err px-1 py-0.5 rounded-md font-bold">$1</span>');
+        const goPrev = () => {
+          if (activeIdx > 0) {
+            if (isSci) sciIdx--; else qIdx--;
+            saveQuizState(); renderQuiz();
+          }
+        };
+        const goNext = () => {
+          if (activeIdx < activeList.length - 1) {
+            if (isSci) sciIdx++; else qIdx++;
+            saveQuizState(); renderQuiz();
+          }
+        };
 
         let cardHtml = '';
-        if (!qList.length) {
+        if (!activeList.length) {
           cardHtml = `<div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-5 text-center space-y-2">
-            <div class="text-sm font-semibold">${quizSection === 'ai' && qFilter === 'wrong' ? 'Bạn chưa có câu sai nào (hoặc đã ôn sạch hết)!' : 'Chưa có câu hỏi cho mục này.'}</div>
-            <button id="btn-q-reset" type="button" class="tap-btn px-4 py-2 rounded-xl text-xs font-semibold" style="background: var(--primary); color: var(--primary-foreground);">${quizSection === 'sci' ? 'Xem tất cả buổi' : 'Làm đề thi thử chuẩn'}</button>
+            <div class="text-sm font-semibold">${!isSci && qFilter === 'wrong' ? 'Bạn chưa có câu sai nào (hoặc đã ôn sạch hết)!' : 'Chưa có câu hỏi cho mục này.'}</div>
+            <button id="btn-q-reset" type="button" class="tap-btn px-4 py-2 rounded-xl text-xs font-semibold" style="background: var(--primary); color: var(--primary-foreground);">${isSci ? 'Xem tất cả buổi' : 'Làm đề thi thử chuẩn'}</button>
           </div>`;
-        } else if (qDone) {
-          const pct = Math.round((qScore / qList.length) * 100);
+        } else if (activeDone) {
+          const denom = activeAnswered || activeList.length;
+          const pct = Math.round((activeScore / denom) * 100);
           cardHtml = `
             <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-5 text-center space-y-3">
-              <div class="text-2xl font-bold tabular-nums">${qScore}/${qList.length} (${pct}%)</div>
-              <div class="text-xs text-[var(--muted-foreground)]">${wrongIds.length ? `Hiện có ${wrongIds.length} câu sai được lưu để ôn lại.` : 'Tuyệt vời, không sót câu sai nào!'}</div>
+              <div class="text-2xl font-bold tabular-nums">${activeScore}/${activeAnswered} đã trả lời (${pct}%)</div>
+              <div class="text-xs text-[var(--muted-foreground)]">Tổng số câu trong lượt: ${activeList.length}${activeAnswered < activeList.length ? ` • Bỏ qua ${activeList.length - activeAnswered} câu` : ''}.${!isSci && wrongIds.length ? ` Hiện có ${wrongIds.length} câu sai được lưu để ôn lại.` : ''}</div>
               <div class="flex flex-wrap justify-center gap-2 pt-1">
+                <button id="btn-q-review" type="button" class="tap-btn px-4 py-2 rounded-xl text-sm font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">← Xem lại câu</button>
                 <button id="btn-q-again" type="button" class="tap-btn px-4 py-2 rounded-xl text-sm font-semibold" style="background: var(--primary); color: var(--primary-foreground);">Làm lượt mới</button>
-                ${quizSection === 'ai' && wrongIds.length ? `<button id="btn-q-do-wrong" type="button" class="tap-btn px-4 py-2 rounded-xl text-sm font-semibold tint-err border">Ôn ${wrongIds.length} câu sai</button>` : ''}
+                ${!isSci && wrongIds.length ? `<button id="btn-q-do-wrong" type="button" class="tap-btn px-4 py-2 rounded-xl text-sm font-semibold tint-err border">Ôn ${wrongIds.length} câu sai</button>` : ''}
               </div>
             </div>
           `;
         } else {
-          const cur = qList[qIdx];
+          const cur = activeList[activeIdx];
           const letters = ['A', 'B', 'C', 'D'];
           const dsLetters = ['a', 'b', 'c', 'd'];
+          const navRowHtml = `
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button id="btn-q-prev" type="button" ${activeIdx > 0 ? '' : 'disabled'} class="tap-btn rounded-xl py-2.5 text-sm font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40">← Câu trước</button>
+              ${activeIdx < activeList.length - 1
+                ? `<button id="btn-q-next" type="button" class="tap-btn rounded-xl py-2.5 text-sm font-semibold" style="background: var(--primary); color: var(--primary-foreground);">Câu tiếp →</button>`
+                : `<button id="btn-q-finish" type="button" class="tap-btn rounded-xl py-2.5 text-sm font-semibold" style="background: var(--primary); color: var(--primary-foreground);">Xem kết quả</button>`}
+            </div>
+            <div class="text-center text-[11px] text-[var(--muted-foreground)]">👆 Vuốt trái/phải để lướt câu (không cần chọn đáp án)</div>
+          `;
           if (cur.type === 'ds') {
-            const pickedCnt = qDsPicks.filter(x => x !== null).length;
-            const correctSubCnt = qDsGraded ? cur.items.reduce((acc, it, idx) => acc + (qDsPicks[idx] === it.ans ? 1 : 0), 0) : 0;
+            const rec = activeAnswers[cur.id] || { dsPicks: [null, null, null, null], dsGraded: false };
+            const picks = (Array.isArray(rec.dsPicks) && rec.dsPicks.length === 4) ? rec.dsPicks : [null, null, null, null];
+            const graded = !!rec.dsGraded;
+            const pickedCnt = picks.filter(x => x !== null).length;
+            const correctSubCnt = graded ? cur.items.reduce((acc, it, idx) => acc + (picks[idx] === it.ans ? 1 : 0), 0) : 0;
             cardHtml = `
-              <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
+              <div id="q-card" class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
                   <div class="flex flex-wrap items-center gap-1.5">
                     <span class="badge-muted px-2 py-0.5 rounded-full">${esc(cur.buoi)}</span>
@@ -2124,15 +2437,15 @@
                     ${cur.tier === 'tu_doc' ? `<span class="badge-ok px-2 py-0.5 rounded-full font-semibold">Tự đọc (bắt buộc)</span>` : ''}
                     ${cur.axis ? `<span class="badge-muted px-2 py-0.5 rounded-full">${esc(cur.axis)}</span>` : ''}
                   </div>
-                  <span class="tabular-nums font-semibold">Câu ${qIdx + 1}/${qList.length} • Đúng ${qScore}</span>
+                  <span class="tabular-nums font-semibold">Câu ${activeIdx + 1}/${activeList.length}${activeAnswered ? ` • Đúng ${activeScore}/${activeAnswered}` : ''}</span>
                 </div>
                 ${cur.subject ? `<div class="text-xs font-medium text-[var(--muted-foreground)]">${esc(cur.subject)}</div>` : ''}
                 <div class="tint-primary border rounded-xl p-3 text-sm sm:text-base font-bold leading-snug">${highlightNeg(cur.stem)}</div>
                 <div class="space-y-2.5 pt-0.5">
                   ${cur.items.map((it, ii) => {
-                    const pVal = qDsPicks[ii];
-                    const isRight = qDsGraded && pVal === it.ans;
-                    const boxCls = qDsGraded ? (isRight ? 'tint-ok border' : 'tint-err border') : 'bg-[var(--background)] border-[var(--border)]';
+                    const pVal = picks[ii];
+                    const isRight = graded && pVal === it.ans;
+                    const boxCls = graded ? (isRight ? 'tint-ok border' : 'tint-err border') : 'bg-[var(--background)] border-[var(--border)]';
                     return `
                       <div class="rounded-xl border p-3 space-y-2 ${boxCls}">
                         <div class="text-sm leading-snug"><strong class="font-bold">${dsLetters[ii]})</strong> ${highlightNeg(it.text)}</div>
@@ -2140,7 +2453,7 @@
                           ${[true, false].map(val => {
                             const lbl = val ? 'ĐÚNG (Đ)' : 'SAI (S)';
                             let btnCls = 'bg-[var(--card)] border-[var(--border)]';
-                            if (!qDsGraded) {
+                            if (!graded) {
                               if (pVal === val) btnCls = 'tint-primary border font-bold';
                             } else {
                               if (val === it.ans) btnCls = 'tint-ok border font-bold';
@@ -2149,25 +2462,26 @@
                             return `<button data-dspick="${ii}" data-dsval="${val ? '1' : '0'}" type="button" class="tap-btn rounded-lg py-2 text-xs font-semibold border transition ${btnCls}">${lbl}</button>`;
                           }).join('')}
                         </div>
-                        ${qDsGraded ? `<div class="text-xs leading-relaxed pt-0.5"><strong class="font-bold">${it.ans ? 'Đáp án: ĐÚNG' : 'Đáp án: SAI'}</strong> — ${esc(it.exp)}</div>` : ''}
+                        ${graded ? `<div class="text-xs leading-relaxed pt-0.5"><strong class="font-bold">${it.ans ? 'Đáp án: ĐÚNG' : 'Đáp án: SAI'}</strong> — ${esc(it.exp)}</div>` : ''}
                       </div>
                     `;
                   }).join('')}
                 </div>
-                ${!qDsGraded ? `
+                ${!graded ? `
                   <button id="btn-ds-grade" type="button" ${pickedCnt < 4 ? 'disabled' : ''} class="tap-btn w-full rounded-xl py-2.5 text-sm font-semibold disabled:opacity-40" style="background: var(--primary); color: var(--primary-foreground);">${pickedCnt < 4 ? `Chọn đủ 4 ý để chấm (${pickedCnt}/4)` : 'Chấm câu Đúng/Sai →'}</button>
                 ` : `
                   <div class="${correctSubCnt === 4 ? 'tint-ok' : 'tint-warn'} border rounded-xl p-3 text-xs leading-relaxed font-semibold">
                     ${correctSubCnt === 4 ? '✓ Xuất sắc! Đúng trọn vẹn 4/4 ý.' : `Đúng ${correctSubCnt}/4 ý (đã lưu vào mục Câu sai để ôn lại).`}
                   </div>
-                  <button id="btn-q-next" type="button" class="tap-btn w-full rounded-xl py-2.5 text-sm font-semibold" style="background: var(--primary); color: var(--primary-foreground);">${qIdx < qList.length - 1 ? 'Câu tiếp →' : 'Xem kết quả'}</button>
                 `}
+                ${navRowHtml}
               </div>
             `;
           } else {
+            const picked = activeAnswers[cur.id] !== undefined ? activeAnswers[cur.id] : null;
             const isNeg = cur.is_neg || /\b(KHÔNG|SAI|NGOẠI TRỪ)\b/.test(cur.q || '');
             cardHtml = `
-              <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
+              <div id="q-card" class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3.5 sm:p-5 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
                   <div class="flex flex-wrap items-center gap-1.5">
                     <span class="badge-muted px-2 py-0.5 rounded-full">${esc(cur.buoi)}</span>
@@ -2175,27 +2489,27 @@
                     ${isNeg ? `<span class="badge-err px-2 py-0.5 rounded-full font-bold">⚠ Câu phủ định</span>` : ''}
                     ${cur.axis ? `<span class="badge-muted px-2 py-0.5 rounded-full">${esc(cur.axis)}</span>` : ''}
                   </div>
-                  <span class="tabular-nums font-semibold">Câu ${qIdx + 1}/${qList.length} • Đúng ${qScore}</span>
+                  <span class="tabular-nums font-semibold">Câu ${activeIdx + 1}/${activeList.length}${activeAnswered ? ` • Đúng ${activeScore}/${activeAnswered}` : ''}</span>
                 </div>
                 ${cur.subject ? `<div class="text-xs font-medium text-[var(--muted-foreground)]">${esc(cur.subject)}</div>` : ''}
                 <div class="text-base font-bold leading-snug">${highlightNeg(cur.q)}</div>
                 <div class="space-y-2 pt-1">
                   ${cur.choices.map((ch, ci) => {
                     let cls = 'bg-[var(--background)] border-[var(--border)]';
-                    if (qPicked !== null) {
+                    if (picked !== null) {
                       if (ch === cur.a) cls = 'tint-ok border font-semibold';
-                      else if (ch === qPicked) cls = 'tint-err border';
+                      else if (ch === picked) cls = 'tint-err border';
                     }
                     return `<button data-pick="${ci}" class="tap-btn w-full text-left px-3 py-2.5 rounded-xl border text-sm leading-snug flex items-start gap-2.5 transition ${cls}"><span class="font-bold shrink-0">${letters[ci]}.</span><span>${esc(ch)}</span></button>`;
                   }).join('')}
                 </div>
-                ${qPicked !== null ? `
-                  <div class="${qPicked === cur.a ? 'tint-ok' : 'tint-warn'} border rounded-xl p-3 text-xs leading-relaxed space-y-1">
-                    <div class="font-bold">${qPicked === cur.a ? '✓ Chính xác!' : '✗ Chưa đúng — Đáp án: ' + esc(cur.a)}</div>
+                ${picked !== null ? `
+                  <div class="${picked === cur.a ? 'tint-ok' : 'tint-warn'} border rounded-xl p-3 text-xs leading-relaxed space-y-1">
+                    <div class="font-bold">${picked === cur.a ? '✓ Chính xác!' : '✗ Chưa đúng — Đáp án: ' + esc(cur.a)}</div>
                     <div>${esc(cur.exp)}</div>
                   </div>
-                  <button id="btn-q-next" type="button" class="tap-btn w-full rounded-xl py-2.5 text-sm font-semibold" style="background: var(--primary); color: var(--primary-foreground);">${qIdx < qList.length - 1 ? 'Câu tiếp →' : 'Xem kết quả'}</button>
                 ` : ''}
+                ${navRowHtml}
               </div>
             `;
           }
@@ -2203,64 +2517,82 @@
 
         stage.innerHTML = `${sciSubHtml}${aiSubHtml}${cardHtml}`;
 
-        stage.querySelectorAll('[data-scimode]').forEach(b => b.addEventListener('click', () => { sciFilter = b.dataset.scimode; prepareQuiz(); renderQuiz(); }));
-        stage.querySelectorAll('[data-scibuoi]').forEach(b => b.addEventListener('click', () => { sciBuoi = b.dataset.scibuoi; prepareQuiz(); renderQuiz(); }));
-        stage.querySelectorAll('[data-qmode]').forEach(b => b.addEventListener('click', () => { qFilter = b.dataset.qmode; prepareQuiz(); renderQuiz(); }));
-        stage.querySelectorAll('[data-qtype]').forEach(b => b.addEventListener('click', () => { qType = b.dataset.qtype; prepareQuiz(); renderQuiz(); }));
+        stage.querySelectorAll('[data-scimode]').forEach(b => b.addEventListener('click', () => { sciFilter = b.dataset.scimode; prepareSciQuiz(); renderQuiz(); }));
+        stage.querySelectorAll('[data-scibuoi]').forEach(b => b.addEventListener('click', () => { sciBuoi = b.dataset.scibuoi; prepareSciQuiz(); renderQuiz(); }));
+        const ssh = el('sci-shuffle');
+        if (ssh) ssh.addEventListener('click', () => { sciShuffle = !sciShuffle; prepareSciQuiz(); renderQuiz(); });
+        const srs = el('sci-reset');
+        if (srs) srs.addEventListener('click', () => { prepareSciQuiz(); renderQuiz(); });
+
+        stage.querySelectorAll('[data-qmode]').forEach(b => b.addEventListener('click', () => { qFilter = b.dataset.qmode; prepareAiQuiz(); renderQuiz(); }));
+        stage.querySelectorAll('[data-qtype]').forEach(b => b.addEventListener('click', () => { qType = b.dataset.qtype; prepareAiQuiz(); renderQuiz(); }));
+        const ash = el('ai-shuffle');
+        if (ash) ash.addEventListener('click', () => { qShuffle = !qShuffle; prepareAiQuiz(); renderQuiz(); });
+        const ars = el('ai-reset');
+        if (ars) ars.addEventListener('click', () => { prepareAiQuiz(); renderQuiz(); });
         const qsc = el('btn-qscope');
-        if (qsc) qsc.addEventListener('click', () => { qScope = (qScope === 'all_req' ? 'lich_giang' : 'all_req'); prepareQuiz(); renderQuiz(); });
+        if (qsc) qsc.addEventListener('click', () => { qScope = (qScope === 'all_req' ? 'lich_giang' : 'all_req'); prepareAiQuiz(); renderQuiz(); });
         const sb = el('sel-qbuoi');
-        if (sb) sb.addEventListener('change', (e) => { qBuoi = e.target.value; prepareQuiz(); renderQuiz(); });
+        if (sb) sb.addEventListener('change', (e) => { qBuoi = e.target.value; prepareAiQuiz(); renderQuiz(); });
         const rst = el('btn-q-reset');
-        if (rst) rst.addEventListener('click', () => { if (quizSection === 'sci') { sciBuoi = 'all'; sciFilter = 'focus'; } else { qFilter = 'exam30'; qType = 'all'; } prepareQuiz(); renderQuiz(); });
+        if (rst) rst.addEventListener('click', () => { if (isSci) { sciBuoi = 'all'; sciFilter = 'focus'; prepareSciQuiz(); } else { qFilter = 'exam30'; qType = 'all'; prepareAiQuiz(); } renderQuiz(); });
+        const revBtn = el('btn-q-review');
+        if (revBtn) revBtn.addEventListener('click', () => { if (isSci) sciDone = false; else qDone = false; saveQuizState(); renderQuiz(); });
         const aga = el('btn-q-again');
-        if (aga) aga.addEventListener('click', () => { prepareQuiz(); renderQuiz(); });
+        if (aga) aga.addEventListener('click', () => { if (isSci) prepareSciQuiz(); else prepareAiQuiz(); renderQuiz(); });
         const dw = el('btn-q-do-wrong');
-        if (dw) dw.addEventListener('click', () => { qFilter = 'wrong'; prepareQuiz(); renderQuiz(); });
+        if (dw) dw.addEventListener('click', () => { qFilter = 'wrong'; prepareAiQuiz(); renderQuiz(); });
 
         stage.querySelectorAll('[data-dspick]').forEach(b => {
           b.addEventListener('click', () => {
-            if (qDsGraded) return;
-            const ii = Number(b.dataset.dspick);
-            qDsPicks[ii] = b.dataset.dsval === '1';
-            renderQuiz();
+            const cur = activeList[activeIdx];
+            const prev = activeAnswers[cur.id] || { dsPicks: [null, null, null, null], dsGraded: false };
+            if (prev.dsGraded) return;
+            const nextPicks = (Array.isArray(prev.dsPicks) && prev.dsPicks.length === 4) ? prev.dsPicks.slice() : [null, null, null, null];
+            nextPicks[Number(b.dataset.dspick)] = b.dataset.dsval === '1';
+            activeAnswers[cur.id] = { dsPicks: nextPicks, dsGraded: false };
+            saveQuizState(); renderQuiz();
           });
         });
         const dsg = el('btn-ds-grade');
         if (dsg) dsg.addEventListener('click', () => {
-          if (qDsGraded || qDsPicks.some(x => x === null)) return;
-          qDsGraded = true;
-          const cur = qList[qIdx];
-          const allOk = cur.items.every((it, idx) => qDsPicks[idx] === it.ans);
+          const cur = activeList[activeIdx];
+          const prev = activeAnswers[cur.id];
+          if (!prev || prev.dsGraded || prev.dsPicks.some(x => x === null)) return;
+          activeAnswers[cur.id] = { dsPicks: prev.dsPicks, dsGraded: true };
+          const allOk = cur.items.every((it, idx) => prev.dsPicks[idx] === it.ans);
           if (allOk) {
-            qScore++;
             if (wrongIds.includes(cur.id)) { wrongIds = wrongIds.filter(x => x !== cur.id); saveWrong(); }
           } else if (!wrongIds.includes(cur.id)) {
             wrongIds.push(cur.id); saveWrong();
           }
-          renderQuiz();
+          saveQuizState(); renderQuiz();
         });
 
         stage.querySelectorAll('[data-pick]').forEach(b => {
           b.addEventListener('click', () => {
-            if (qPicked !== null) return;
-            const cur = qList[qIdx];
+            const cur = activeList[activeIdx];
+            if (activeAnswers[cur.id] !== undefined) return;
             const choice = cur.choices[Number(b.dataset.pick)];
-            qPicked = choice;
+            activeAnswers[cur.id] = choice;
             if (choice === cur.a) {
-              qScore++;
               if (wrongIds.includes(cur.id)) { wrongIds = wrongIds.filter(x => x !== cur.id); saveWrong(); }
             } else if (!cur.id.startsWith('sci_') && !wrongIds.includes(cur.id)) {
               wrongIds.push(cur.id); saveWrong();
             }
-            renderQuiz();
+            saveQuizState(); renderQuiz();
           });
         });
+        const qp = el('btn-q-prev');
+        if (qp) qp.addEventListener('click', goPrev);
         const qn = el('btn-q-next');
-        if (qn) qn.addEventListener('click', () => {
-          if (qIdx < qList.length - 1) { qIdx++; qPicked = null; qDsPicks = [null, null, null, null]; qDsGraded = false; } else qDone = true;
-          renderQuiz();
+        if (qn) qn.addEventListener('click', goNext);
+        const qf = el('btn-q-finish');
+        if (qf) qf.addEventListener('click', () => {
+          if (isSci) sciDone = true; else qDone = true;
+          saveQuizState(); renderQuiz();
         });
+        attachSwipeNav(el('q-card'), goPrev, goNext);
       }
 
       function cmpStatusBadge(meta) {
@@ -2515,8 +2847,9 @@
           const active = b.dataset.nav === t;
           b.className = `nav-btn tap-btn rounded-xl py-1.5 px-1 text-xs font-semibold flex flex-col items-center justify-center gap-0.5 border transition ${active ? 'tint-primary' : 'bg-[var(--card)] text-[var(--muted-foreground)] border-transparent'}`;
         });
+        saveQuizState();
         if (t === 'study') renderStudy();
-        if (t === 'quiz') { if (!qList.length && (quizSection === 'sci' || quizSection === 'ai')) prepareQuiz(); renderQuiz(); }
+        if (t === 'quiz') { renderQuiz(); }
         if (t === 'compare') renderCompare();
       }
 
@@ -2529,6 +2862,7 @@
         setTimeout(() => { const b = document.getElementById('cloud-sync-box'); if (b) b.scrollIntoView({ behavior: 'smooth' }); }, 60);
       });
 
+      const restoredTab = loadQuizState();
       
       var tb = document.getElementById('btn-theme-toggle');
       if (tb) tb.addEventListener('click', function(){
@@ -2537,7 +2871,7 @@
       });
 
       updateTopProgress();
-      switchTab('study');
+      switchTab(restoredTab || 'study');
       syncFromGoogleSheet(false);
       pullCloudProgress(true);
     })();
