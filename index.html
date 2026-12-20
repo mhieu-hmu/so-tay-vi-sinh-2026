@@ -840,22 +840,62 @@
         return escaped.replace(KW_RE, '<strong class="font-bold">$1</strong>');
       }
 
+      function isSubBulletLine(rawLn, allLines, idx) {
+        if (/^\s+[-–•]\s+|^\s+\d+\.\s+/.test(rawLn)) return true;
+        if (/^\s*\d+\.\s+/.test(rawLn) && idx > 0) return true;
+        if (/^[-–]\s+/.test(rawLn) && idx > 0) {
+          const allDash = allLines.every(l => /^[-–]\s+/.test(l));
+          return !allDash;
+        }
+        return false;
+      }
+
       function formatRichText(raw) {
         const txt = String(raw ?? '').trim();
         if (!txt) return '';
-        const rawLines = txt.split(/\n+/).map(x => x.trim()).filter(Boolean);
-        const items = [];
-        for (const ln of rawLines) {
-          const cleanLn = ln.replace(/^[•\-–]\s*/, '');
-          const parts = splitOutsideParens(cleanLn, ';');
-          for (const p of parts) {
-            if (p) items.push(p);
+        const rawLines = txt.split(/\n+/).filter(x => x.trim());
+        const hasSub = rawLines.some((ln, idx) => isSubBulletLine(ln, rawLines, idx));
+        if (!hasSub) {
+          const items = [];
+          for (const ln of rawLines) {
+            const cleanLn = ln.trim().replace(/^[•\-–]\s*/, '');
+            const parts = splitOutsideParens(cleanLn, ';');
+            for (const p of parts) {
+              if (p) items.push(p);
+            }
+          }
+          if (items.length <= 1) {
+            return `<div class="leading-relaxed">${highlightInline(esc(items[0] || txt))}</div>`;
+          }
+          return `<ul class="space-y-2 list-disc pl-4 leading-relaxed">${items.map(it => `<li>${highlightInline(esc(it))}</li>`).join('')}</ul>`;
+        }
+        const blocks = [];
+        for (let i = 0; i < rawLines.length; i++) {
+          const rawLn = rawLines[i];
+          const isSub = isSubBulletLine(rawLn, rawLines, i);
+          const clean = rawLn.trim().replace(/^[•\-–]\s*/, '');
+          if (isSub && blocks.length > 0) {
+            if (clean) blocks[blocks.length - 1].subs.push(clean);
+          } else {
+            const parts = splitOutsideParens(clean, ';');
+            for (const p of parts) {
+              if (p) blocks.push({ head: p, subs: [] });
+            }
           }
         }
-        if (items.length <= 1) {
-          return `<div class="leading-relaxed">${highlightInline(esc(items[0] || txt))}</div>`;
-        }
-        return `<ul class="space-y-2 list-disc pl-4 leading-relaxed">${items.map(it => `<li>${highlightInline(esc(it))}</li>`).join('')}</ul>`;
+        return `<div class="space-y-2 leading-relaxed">${blocks.map(b => `
+          <div class="space-y-1">
+            <div class="flex gap-2">
+              <span class="font-bold text-[var(--primary)]">•</span>
+              <div class="flex-1">${highlightInline(esc(b.head))}</div>
+            </div>
+            ${b.subs.length ? `
+              <ul class="ml-4 pl-3 border-l-2 border-[var(--border)] space-y-1 text-[13px] sm:text-sm">
+                ${b.subs.map(s => `<li>${highlightInline(esc(s))}</li>`).join('')}
+              </ul>
+            ` : ''}
+          </div>
+        `).join('')}</div>`;
       }
 
       function formatGeneralPlain(raw) {
@@ -1916,8 +1956,19 @@
           const lines = txt.split('\n');
           return `<span class="badge-warn inline-block px-2 py-0.5 rounded-full font-bold text-xs whitespace-nowrap">${esc(lines[0])}</span>${lines[1] ? `<div class="text-[11px] text-[var(--muted-foreground)] mt-0.5">${esc(lines[1])}</div>` : ''}`;
         }
-        const lines = txt.split('\n');
-        return lines.map(ln => `<div class="leading-snug">${highlightInline(esc(ln))}</div>`).join('');
+        const lines = txt.split(/\n+/).filter(x => x.trim());
+        const hasSub = lines.some((ln, idx) => isSubBulletLine(ln, lines, idx));
+        if (!hasSub) {
+          return lines.map(ln => `<div class="leading-snug">${highlightInline(esc(ln.trim()))}</div>`).join('');
+        }
+        return `<div class="space-y-0.5">${lines.map((ln, idx) => {
+          const isSub = isSubBulletLine(ln, lines, idx);
+          const clean = ln.trim().replace(/^[•\-–]\s*/, '');
+          if (isSub) {
+            return `<div class="pl-3 border-l-2 border-[var(--border)] leading-snug text-[11px] mt-0.5">${highlightInline(esc(clean))}</div>`;
+          }
+          return `<div class="leading-snug">${highlightInline(esc(ln.trim()))}</div>`;
+        }).join('')}</div>`;
       }
 
       // TAB 4: SO SÁNH
