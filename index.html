@@ -218,11 +218,11 @@
     .cmp-table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }
     .cmp-table th { background: var(--secondary); color: var(--foreground); border-bottom: 1.5px solid var(--border); border-right: 1px solid var(--border); padding: 9px 10px; font-size: 12px; vertical-align: middle; }
     .cmp-table th:last-child, .cmp-table td:last-child { border-right: none; }
-    .cmp-td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 9px 10px; vertical-align: top; min-width: 110px; max-width: 215px; background: var(--card); }
+    .cmp-td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 9px 10px; vertical-align: top; min-width: 110px; max-width: 215px; background: var(--card); overflow-wrap: break-word; }
     .cmp-zebra .cmp-td { background: var(--background); }
     .cmp-sticky { position: sticky; left: 0; z-index: 2; box-shadow: 2px 0 6px rgba(0, 0, 0, 0.06); }
     .cmp-th-first { z-index: 3; min-width: 122px; max-width: 145px; background: var(--secondary) !important; }
-    .cmp-td-first { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 9px 10px; vertical-align: top; min-width: 122px; max-width: 145px; background: var(--card); }
+    .cmp-td-first { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 9px 10px; vertical-align: top; min-width: 122px; max-width: 145px; background: var(--card); overflow-wrap: break-word; }
     .cmp-zebra .cmp-td-first { background: var(--background); }
     .tint-primary { background: rgba(37, 99, 235, 0.11); border-color: rgba(37, 99, 235, 0.38); }
     .tint-warn { background: rgba(217, 119, 6, 0.12); border-color: rgba(217, 119, 6, 0.44); }
@@ -2621,12 +2621,12 @@
         const compact = txt.replace(/\s+/g, ' ');
         if (/^\(\+\)$/.test(compact)) return `<span class="badge-ok inline-block px-2 py-0.5 rounded-full font-bold text-xs whitespace-nowrap">(+)</span>`;
         if (/^\(−\)$|^\(-\)$/.test(compact)) return `<span class="badge-muted inline-block px-2 py-0.5 rounded-full font-bold text-xs whitespace-nowrap">(−)</span>`;
-        if (/^NHẠY/i.test(compact)) return `<span class="badge-ok inline-block px-2 py-0.5 rounded-full font-bold text-xs whitespace-nowrap">${esc(compact)}</span>`;
-        if (/^KHÁNG/i.test(compact)) return `<span class="badge-err inline-block px-2 py-0.5 rounded-full font-bold text-xs whitespace-nowrap">${esc(compact)}</span>`;
+        if (/^NHẠY\*?$/i.test(compact)) return `<span class="badge-ok inline-block px-2 py-0.5 rounded-full font-bold text-xs whitespace-nowrap">${esc(compact)}</span>`;
+        if (/^KHÁNG\*?$/i.test(compact)) return `<span class="badge-err inline-block px-2 py-0.5 rounded-full font-bold text-xs whitespace-nowrap">${esc(compact)}</span>`;
         if (/^KHÔNG$/i.test(compact)) return `<span class="badge-muted inline-block px-2 py-0.5 rounded-full font-bold text-xs whitespace-nowrap">KHÔNG</span>`;
-        if (/^CÓ\b|^RẤT CAO\b/i.test(compact)) {
-          const lines = txt.split('\n');
-          return `<span class="badge-warn inline-block px-2 py-0.5 rounded-full font-bold text-xs whitespace-nowrap">${esc(lines[0])}</span>${lines[1] ? `<div class="text-[11px] text-[var(--muted-foreground)] mt-0.5">${esc(lines[1])}</div>` : ''}`;
+        const rawLines = txt.split('\n');
+        if (/^(CÓ|RẤT CAO)\*?$/i.test(rawLines[0].trim())) {
+          return `<span class="badge-warn inline-block px-2 py-0.5 rounded-full font-bold text-xs whitespace-nowrap">${esc(rawLines[0].trim())}</span>${rawLines[1] ? `<div class="text-[11px] text-[var(--muted-foreground)] mt-0.5">${esc(rawLines.slice(1).join(' ').trim())}</div>` : ''}`;
         }
         const lines = txt.split(/\n+/).filter(x => x.trim());
         const outHtml = [];
