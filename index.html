@@ -1003,6 +1003,7 @@
       // Quiz State (4 sections: sci | k123 | eoc | ai)
       let quizSection = 'ai';
       let sciFilter = 'focus'; // 'focus' | 'all' | 'rand20'
+      let sciBuoi = 'all'; // 'all' | 'Buổi 1' | ...
       let qFilter = 'rand20';
       let qBuoi = 'Buổi 1';
       let qList = [];
@@ -1453,6 +1454,7 @@
       function buildSciQuestions() {
         const allValid = SLIM_DATA.pathogens.filter(p => p.id !== 'vr78' && p.sci);
         let pool = sciFilter === 'focus' ? allValid.filter(p => p.tier !== 'mo_rong') : allValid;
+        if (sciBuoi !== 'all') pool = pool.filter(p => p.buoi === sciBuoi);
         pool = shuffle(pool);
         if (sciFilter === 'rand20') pool = pool.slice(0, 20);
         return pool.map(p => {
@@ -1810,16 +1812,34 @@
         if (quizSection === 'eoc') { renderEocInto(stage); return; }
 
         const validSci = SLIM_DATA.pathogens.filter(p => p.id !== 'vr78' && p.sci);
-        const focusSciCount = validSci.filter(p => p.tier !== 'mo_rong').length;
+        const sciBuois = Array.from(new Set(validSci.map(p => p.buoi).filter(Boolean))).sort((a, b) => {
+          const na = parseInt((a.match(/\d+/) || ['99'])[0], 10);
+          const nb = parseInt((b.match(/\d+/) || ['99'])[0], 10);
+          return na - nb;
+        });
+        if (sciBuoi !== 'all' && !sciBuois.includes(sciBuoi)) sciBuoi = 'all';
+        const sciByBuoi = sciBuoi === 'all' ? validSci : validSci.filter(p => p.buoi === sciBuoi);
+        const focusSciCount = sciByBuoi.filter(p => p.tier !== 'mo_rong').length;
+        const modePoolForCount = sciFilter === 'focus' ? validSci.filter(p => p.tier !== 'mo_rong') : validSci;
         const sciSubHtml = quizSection === 'sci' ? `
-          <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3 space-y-2">
-            <div class="text-xs font-bold">Luyện tên khoa học (${validSci.length} tác nhân)</div>
+          <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-3 space-y-2.5">
+            <div class="text-xs font-bold">Luyện tên khoa học (${sciBuoi === 'all' ? `${validSci.length} tác nhân` : `${sciBuoi} • ${sciByBuoi.length} tác nhân`})</div>
             <div class="flex flex-wrap items-center gap-1.5">
               ${[
                 { id: 'focus', label: `📚 Theo lịch học (${focusSciCount} câu)` },
-                { id: 'all', label: `Tất cả (${validSci.length} câu)` },
+                { id: 'all', label: `Tất cả (${sciByBuoi.length} câu)` },
                 { id: 'rand20', label: '🎲 Ngẫu nhiên 20' }
               ].map(p => `<button data-scimode="${p.id}" type="button" class="tap-btn px-3 py-1.5 rounded-full text-xs font-semibold border transition ${sciFilter === p.id ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">${p.label}</button>`).join('')}
+            </div>
+            <div class="space-y-1.5 pt-1 border-t border-[var(--border)]">
+              <div class="text-[11px] font-semibold text-[var(--muted-foreground)]">Lọc theo buổi học:</div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button data-scibuoi="all" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${sciBuoi === 'all' ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">Tất cả buổi (${modePoolForCount.length})</button>
+                ${sciBuois.map(b => {
+                  const cnt = modePoolForCount.filter(p => p.buoi === b).length;
+                  return `<button data-scibuoi="${esc(b)}" type="button" class="tap-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${sciBuoi === b ? 'tint-primary' : 'bg-[var(--background)] border-[var(--border)]'}">${esc(b)} (${cnt})</button>`;
+                }).join('')}
+              </div>
             </div>
           </div>
         ` : '';
@@ -1849,8 +1869,8 @@
         let cardHtml = '';
         if (!qList.length) {
           cardHtml = `<div class="bg-[var(--card)] border border-[var(--card-border)] rounded-2xl p-5 text-center space-y-2">
-            <div class="text-sm font-semibold">${qFilter === 'wrong' ? 'Bạn chưa có câu sai nào (hoặc đã ôn sạch hết)!' : 'Chưa có câu hỏi cho mục này.'}</div>
-            <button id="btn-q-reset" type="button" class="tap-btn px-4 py-2 rounded-xl text-xs font-semibold" style="background: var(--primary); color: var(--primary-foreground);">Làm đề ngẫu nhiên 20 câu</button>
+            <div class="text-sm font-semibold">${quizSection === 'ai' && qFilter === 'wrong' ? 'Bạn chưa có câu sai nào (hoặc đã ôn sạch hết)!' : 'Chưa có câu hỏi cho mục này.'}</div>
+            <button id="btn-q-reset" type="button" class="tap-btn px-4 py-2 rounded-xl text-xs font-semibold" style="background: var(--primary); color: var(--primary-foreground);">${quizSection === 'sci' ? 'Xem tất cả buổi' : 'Làm đề ngẫu nhiên 20 câu'}</button>
           </div>`;
         } else if (qDone) {
           const pct = Math.round((qScore / qList.length) * 100);
@@ -1899,11 +1919,12 @@
         stage.innerHTML = `${sciSubHtml}${aiSubHtml}${cardHtml}`;
 
         stage.querySelectorAll('[data-scimode]').forEach(b => b.addEventListener('click', () => { sciFilter = b.dataset.scimode; prepareQuiz(); renderQuiz(); }));
+        stage.querySelectorAll('[data-scibuoi]').forEach(b => b.addEventListener('click', () => { sciBuoi = b.dataset.scibuoi; prepareQuiz(); renderQuiz(); }));
         stage.querySelectorAll('[data-qmode]').forEach(b => b.addEventListener('click', () => { qFilter = b.dataset.qmode; prepareQuiz(); renderQuiz(); }));
         const sb = el('sel-qbuoi');
         if (sb) sb.addEventListener('change', (e) => { qBuoi = e.target.value; prepareQuiz(); renderQuiz(); });
         const rst = el('btn-q-reset');
-        if (rst) rst.addEventListener('click', () => { qFilter = 'rand20'; prepareQuiz(); renderQuiz(); });
+        if (rst) rst.addEventListener('click', () => { if (quizSection === 'sci') { sciBuoi = 'all'; sciFilter = 'focus'; } else { qFilter = 'rand20'; } prepareQuiz(); renderQuiz(); });
         const aga = el('btn-q-again');
         if (aga) aga.addEventListener('click', () => { prepareQuiz(); renderQuiz(); });
         const dw = el('btn-q-do-wrong');
